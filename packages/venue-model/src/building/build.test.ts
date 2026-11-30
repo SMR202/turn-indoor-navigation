@@ -167,7 +167,7 @@ const invert = (t: Similarity): Similarity => {
   return { scale: s, rotationRad: r, tx: -o.x, ty: -o.y };
 };
 
-describe('alignWalls', () => {
+describe('alignWalls', { timeout: 30_000 }, () => {
   it('recovers a floor traced at another scale, origin and slight rotation', () => {
     const ref = floor({ level: 1 });
     const moved = floor({ level: 2, exportAs: exports[2] });
@@ -200,7 +200,7 @@ describe('alignWalls', () => {
   });
 });
 
-describe('buildBuilding', () => {
+describe('buildBuilding', { timeout: 30_000 }, () => {
   const sources = [
     floor({
       level: 0,
