@@ -5,6 +5,8 @@ const floorSchema = z.object({
   id: idSchema,
   label: z.string().min(1),
   level: z.number().int(),
+  /** Height of this floor above the building's level 0, for floor sensing (optional). */
+  elevationMetres: z.number().finite().optional(),
   widthMetres: z.number().positive(),
   heightMetres: z.number().positive(),
   windows: z
@@ -71,6 +73,8 @@ const baseSchema = z.object({
     axes: z.literal('x-right-y-up'),
     originDescription: z.string().min(1),
   }),
+  /** Venues this package replaces (a building built from per-floor exports); their codes still open here. */
+  supersedes: z.array(idSchema).optional(),
   floors: z.array(floorSchema).min(1),
   nodes: z.array(nodeSchema).min(1),
   edges: z.array(edgeSchema),

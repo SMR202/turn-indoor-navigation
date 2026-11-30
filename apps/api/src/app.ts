@@ -1061,28 +1061,38 @@ export function createApp(
     }>(
       "SELECT v.id, v.name, v.address, v.org_id, v.visibility, s.number, s.published_at, s.package, s.content FROM venues v JOIN versions s ON s.venue_id = v.id AND s.status = 'published' ORDER BY v.name",
     ).filter(visible);
+    // A building made from per-floor exports replaces them in the list (their ids still load).
+    const pkgs = new Map(
+      rows.map((r) => [r.id, JSON.parse(r.package) as VenuePackage]),
+    );
+    const replaced = new Set(
+      [...pkgs.values()].flatMap((p) => p.supersedes ?? []),
+    );
     return c.json(
-      rows.map((r) => {
-        const pkg = JSON.parse(r.package) as VenuePackage;
-        return {
-          id: r.id,
-          name: r.name,
-          address: r.address,
-          organisation:
-            one<{ name: string }>(
-              'SELECT name FROM orgs WHERE id = ?',
-              r.org_id,
-            )?.name ?? '',
-          version: r.number,
-          publishedAt: r.published_at,
-          places: pkg.pois.length,
-          floors: pkg.floors.length,
-          private: r.visibility === 'private-lan',
-          accent:
-            venueContentSchema.parse(JSON.parse(r.content)).branding.accent ??
-            null,
-        };
-      }),
+      rows
+        .filter((r) => !replaced.has(r.id))
+        .map((r) => {
+          const pkg = pkgs.get(r.id)!;
+          return {
+            id: r.id,
+            name: r.name,
+            address: r.address,
+            organisation:
+              one<{ name: string }>(
+                'SELECT name FROM orgs WHERE id = ?',
+                r.org_id,
+              )?.name ?? '',
+            version: r.number,
+            publishedAt: r.published_at,
+            places: pkg.pois.length,
+            floors: pkg.floors.length,
+            private: r.visibility === 'private-lan',
+            ...(pkg.supersedes?.length ? { supersedes: pkg.supersedes } : {}),
+            accent:
+              venueContentSchema.parse(JSON.parse(r.content)).branding.accent ??
+              null,
+          };
+        }),
     );
   });
   app.get('/public/venues/:id', (c) => {
@@ -1096,6 +1106,17 @@ export function createApp(
       param(c, 'id'),
     );
     if (!row || !visible(row)) return c.json({ error: 'Not found' }, 404);
+    // A floor merged into a building: send the app there (its location codes keep their anchors).
+    const building = all<{ id: string; package: string; visibility: string }>(
+      "SELECT v.id, s.package, v.visibility FROM venues v JOIN versions s ON s.venue_id = v.id AND s.status = 'published' WHERE s.package LIKE '%\"supersedes\"%'",
+    ).find(
+      (b) =>
+        visible(b) &&
+        ((JSON.parse(b.package) as VenuePackage).supersedes ?? []).includes(
+          param(c, 'id'),
+        ),
+    );
+    if (building) return c.json({ movedTo: building.id });
     const body = JSON.stringify({
       version: row.number,
       package: JSON.parse(row.package),

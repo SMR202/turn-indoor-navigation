@@ -63,7 +63,7 @@ import {
   Tap,
 } from '../../components/ui';
 import { track } from '../../lib/analytics';
-import { postJson, useVenue, type VenueBundle } from '../../lib/api';
+import { postJson, useVenue, venueFor, type VenueBundle } from '../../lib/api';
 import {
   arrivalClock,
   formatDistance,
@@ -101,8 +101,17 @@ export default function VenueScreen() {
     id: string;
     anchor?: string;
   }>();
-  const state = useVenue(String(id));
+  const state = useVenue(venueFor(String(id)));
   const { c } = useTheme();
+  // A floor that became part of a building: open the building at the same marker.
+  const movedTo = state.status === 'moved' ? state.venueId : null;
+  useEffect(() => {
+    if (movedTo)
+      router.replace({
+        pathname: '/venue/[id]',
+        params: anchor ? { id: movedTo, anchor } : { id: movedTo },
+      });
+  }, [movedTo, anchor]);
   if (state.status === 'ready')
     return (
       <Experience
@@ -122,7 +131,7 @@ export default function VenueScreen() {
         gap: 16,
       }}
     >
-      {state.status === 'loading' ? (
+      {state.status === 'loading' || state.status === 'moved' ? (
         <ActivityIndicator color={c.accent} />
       ) : (
         <>

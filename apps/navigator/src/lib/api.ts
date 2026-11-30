@@ -62,6 +62,8 @@ export type VenueSummary = {
   floors: number;
   private: boolean;
   accent: string | null;
+  /** Venues this one replaces (a building made from per-floor maps); their codes open here. */
+  supersedes?: string[];
 };
 export type VenueBundle = {
   summary: VenueSummary;
@@ -187,6 +189,15 @@ export function useCatalog(refreshKey = 0): CatalogState {
   return state;
 }
 
+/**
+ * The venue that now holds a venue id, when that id was a single floor merged into a building:
+ * old location codes and links keep working (anchor ids are kept by the building).
+ */
+export function venueFor(id: string): string {
+  const catalog = load<VenueSummary[]>('catalog', []);
+  return catalog.find((v) => v.supersedes?.includes(id))?.id ?? id;
+}
+
 function merge(venues: VenueSummary[]) {
   const list = [...venues];
   if (!list.some((v) => v.id === bundledDemo.summary.id))
@@ -205,6 +216,8 @@ type CachedVenue = {
 export type VenueState =
   | { status: 'loading' }
   | { status: 'ready'; bundle: VenueBundle }
+  /** This venue was merged into a building: open that one instead. */
+  | { status: 'moved'; venueId: string }
   | { status: 'error'; message: string };
 
 /** Loads a published venue: live from the server (ETag revalidated), else the cached copy, else the bundled demo. */
@@ -224,12 +237,17 @@ export function useVenue(id: string): VenueState {
       version: number;
       package: unknown;
       content: Partial<VenueContent>;
+      movedTo?: string;
     }>(
       `/public/venues/${encodeURIComponent(id)}`,
       cached?.etag ? { headers: { 'If-None-Match': cached.etag } } : undefined,
     )
       .then(({ status, body, etag }) => {
         if (!alive) return;
+        if (body?.movedTo) {
+          setState({ status: 'moved', venueId: body.movedTo });
+          return;
+        }
         if (status === 304 && cached) {
           setState({
             status: 'ready',

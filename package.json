@@ -27,6 +27,8 @@
     "venue:load": "tsx scripts/prepare-venue.mjs",
     "venue:add": "tsx scripts/venue-add.mjs",
     "venue:validate": "tsx scripts/validate-venue.mjs",
+    "building": "tsx scripts/building-build.mjs",
+    "building:migrate": "node --no-warnings scripts/building-migrate.mjs",
     "phone:qr": "tsx scripts/phone-qr.mjs",
     "replay": "tsx scripts/replay.mjs",
     "start": "expo start apps/mobile",

@@ -104,6 +104,25 @@ export function planJourney(
       });
     start = i;
   }
+  // Floors passed through on the stairs or in the lift (no walking there) are one floor change:
+  // "Take the stairs up to Floor 4", not one step per floor.
+  for (let i = legs.length - 2; i >= 1; i--) {
+    const before = boundaries[i - 1]!,
+      after = boundaries[i]!;
+    const level = (id: string) => floorOf.get(id)?.level ?? 0;
+    const sameWay =
+      Math.sign(level(before.to) - level(before.from)) ===
+      Math.sign(level(after.to) - level(after.from));
+    if (
+      legs[i]!.length < 1 &&
+      sameWay &&
+      before.connector?.kind === after.connector?.kind
+    ) {
+      before.to = after.to;
+      boundaries.splice(i, 1);
+      legs.splice(i, 1);
+    }
+  }
   const steps: Step[] = [];
   legs.forEach((leg, i) => {
     const last = i === legs.length - 1;

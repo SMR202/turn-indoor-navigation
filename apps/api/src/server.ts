@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { serve } from '@hono/node-server';
@@ -23,12 +23,25 @@ const seeded = seed(db, {
 // Every private venue of this computer: the home plan and any added with `npm run venue:add`.
 const privateDir = resolve(root, 'work/private/venues');
 mkdirSync(privateDir, { recursive: true });
+const buildingsDir = resolve(root, 'work/private/buildings');
 const privateChanges = syncPrivateVenues(db, [
   resolve(root, 'work/private/venue.json'),
   ...readdirSync(privateDir)
     .filter((f) => f.endsWith('.json'))
     .sort()
     .map((f) => resolve(privateDir, f)),
+  // Buildings made from per-floor exports with `npm run building` (manifests are skipped).
+  ...(existsSync(buildingsDir)
+    ? readdirSync(buildingsDir)
+        .filter(
+          (f) =>
+            f.endsWith('.json') &&
+            !f.endsWith('.manifest.json') &&
+            !f.endsWith('.transforms.json'),
+        )
+        .sort()
+        .map((f) => resolve(buildingsDir, f))
+    : []),
 ]);
 if (privateChanges.length)
   console.log(`Private venues: ${privateChanges.join(', ')}`);

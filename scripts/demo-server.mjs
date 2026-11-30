@@ -24,19 +24,30 @@ const option = (name) => {
 };
 const windows = process.platform === 'win32';
 
-// Private IPv4 addresses, skipping virtual adapters that phones can never reach.
-const addresses = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
-  (list ?? [])
-    .filter(
-      (n) =>
-        n.family === 'IPv4' &&
-        !n.internal &&
-        /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(n.address) &&
-        !/vEthernet|VirtualBox|VMware|WSL|Hyper-V|Docker|Loopback/i.test(name),
-    )
-    .map((n) => ({ name, address: n.address })),
-);
+// LAN IPv4 addresses, skipping virtual adapters that phones can never reach. Private ranges, plus
+// any address on the Wi-Fi adapter (some campus networks hand out non-private ranges).
+const wifi = /wi-?fi|wlan|wireless/i;
+const addresses = Object.entries(networkInterfaces())
+  .flatMap(([name, list]) =>
+    (list ?? [])
+      .filter(
+        (n) =>
+          n.family === 'IPv4' &&
+          !n.internal &&
+          !n.address.startsWith('169.254.') &&
+          (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(n.address) ||
+            wifi.test(name)) &&
+          !/vEthernet|VirtualBox|VMware|WSL|Hyper-V|Docker|Loopback|Tailscale/i.test(
+            name,
+          ) &&
+          // VirtualBox's host-only adapter is named "Ethernet N" on some machines.
+          !n.address.startsWith('192.168.56.'),
+      )
+      .map((n) => ({ name, address: n.address })),
+  )
+  .sort((a, b) => Number(wifi.test(b.name)) - Number(wifi.test(a.name)));
 // A Windows Mobile Hotspot is always 192.168.137.1; prefer it, since phones join it directly.
+// Otherwise the Wi-Fi adapter's address, which is where phones usually are.
 const host =
   option('--host') ??
   addresses.find((a) => a.address === '192.168.137.1')?.address ??
@@ -148,7 +159,7 @@ const venues = JSON.parse(
 const groups = new Map();
 for (const v of venues) {
   const name = v.name.split(' - ')[0];
-  groups.set(name, (groups.get(name) ?? 0) + 1);
+  groups.set(name, (groups.get(name) ?? 0) + (v.floors ?? 1));
 }
 console.log(
   `TURN API ready: ${venues.length} venues (${[...groups].map(([n, k]) => (k > 1 ? `${n} × ${k} floors` : n)).join(', ')})`,

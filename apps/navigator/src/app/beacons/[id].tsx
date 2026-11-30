@@ -52,7 +52,9 @@ export default function BeaconsScreen() {
           <ActivityIndicator color={c.accent} />
         ) : (
           <T v="callout" color={c.danger}>
-            {state.message}
+            {state.status === 'moved'
+              ? 'This floor is now part of a building. Open the building to set up its beacons.'
+              : state.message}
           </T>
         )}
       </View>
