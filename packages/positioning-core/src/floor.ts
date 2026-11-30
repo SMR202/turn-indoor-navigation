@@ -90,6 +90,11 @@ export class FloorChangeDetector {
     this.cfg = { ...DEFAULT_FLOOR_CHANGE, ...config };
   }
 
+  /** The settings in use (defaults filled in), for walk logs and replays. */
+  get config(): FloorChangeConfig {
+    return { ...this.cfg };
+  }
+
   get state(): FloorChangeState {
     return {
       relativeMetres:

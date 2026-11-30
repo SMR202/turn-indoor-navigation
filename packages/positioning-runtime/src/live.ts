@@ -7,6 +7,8 @@ import {
   NavigationEngine,
   type BeaconPlacement,
   type BleTraceRecord,
+  type FloorChangeConfig,
+  type FloorLogEvent,
 } from '@turn/positioning-core';
 import type { VenuePackage } from '@turn/venue-model';
 import {
@@ -160,6 +162,7 @@ export class LivePositioning {
   private route: P[] | null = null;
   private lastYaw: number | null = null;
   private facing: LiveStart['facing'] = 'route';
+  private floorConfig: FloorChangeConfig | null = null;
 
   constructor(private readonly options: LiveOptions) {}
   private get stepLength() {
@@ -231,6 +234,8 @@ export class LivePositioning {
         : null,
       platform: Platform.OS === 'ios' ? 'ios' : 'android',
       save: this.options.save,
+      // A walk without beacons still leaves a log (walking, fused path, pressure) when saving.
+      venue: { venueId: venue.venueId, venueRevision: venue.revision },
       otherFloors: this.options.otherFloorBeacons,
       // iPhones range iBeacons about once a second: a longer window, two packets are enough.
       assist: {
@@ -253,6 +258,7 @@ export class LivePositioning {
       },
     });
     this.tracker = tracker;
+    if (this.floorConfig) tracker.recordFloorConfig(this.floorConfig);
     tracker.subscribe((e) => {
       if (!e || token !== this.generation) return;
       this.set({
@@ -457,6 +463,27 @@ export class LivePositioning {
   /** Beacons in the layout and when this phone last heard them (empty without a beacon stream). */
   beaconHealth(): BeaconHealth[] {
     return this.tracker?.health() ?? [];
+  }
+
+  /**
+   * Floor sensing for this walk's log (Plan 006): the floor detector's settings, each barometer
+   * sample it received (`t` = `performance.now() / 1000`, as `watchPressure` reports) and each floor
+   * decision. Ignored while live position is not running.
+   */
+  recordFloorConfig(config: FloorChangeConfig) {
+    // Kept for the logs of later starts (after the background, a new beacon layout).
+    this.floorConfig = { ...config };
+    this.tracker?.recordFloorConfig(config);
+  }
+  recordPressure(sample: {
+    t: number;
+    pressureHPa: number;
+    stepping?: boolean;
+  }) {
+    this.tracker?.recordPressure(sample);
+  }
+  recordFloorEvent(event: Omit<FloorLogEvent, 't'> & { t?: number }) {
+    this.tracker?.recordFloorEvent(event);
   }
 
   /** A trusted correction: the user scanned a marker or confirmed where they are. */

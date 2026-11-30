@@ -17,6 +17,12 @@ import { postJson } from './api';
 import { rememberLearned } from './device-profile';
 import { shareOrientation } from './orientation';
 import { load, save } from './storage';
+import {
+  attachWalkRecorder,
+  detachWalkRecorder,
+  saveWalkLog,
+  walkLogsEnabled,
+} from './walk-logs';
 
 type P = { x: number; y: number };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -102,6 +108,7 @@ export function useLiveSession(
   );
   const stop = useCallback(() => {
     ref.current?.stop();
+    if (ref.current) detachWalkRecorder(ref.current);
     ref.current = null;
     setState(null);
     setFloorId(null);
@@ -130,8 +137,11 @@ export function useLiveSession(
           .map((b) => ({ tag: b.tag, floorId: b.floorId })),
         ...(profileRef.current ? { profile: profileRef.current } : {}),
         ...(particlesRef.current ? { particles: particlesRef.current } : {}),
+        // Test builds keep a log of every walk, one per floor (Plan 006).
+        ...(walkLogsEnabled ? { save: saveWalkLog } : {}),
       });
       ref.current = live;
+      attachWalkRecorder(live, onFloor);
       setFloorId(onFloor);
       // A marked direction is the surest heading there is: learn the compass offset from it as
       // soon as the sensors settle, so the next start (and auto-locate) knows the direction.
@@ -247,7 +257,13 @@ export function useLiveSession(
     return () => sub.remove();
   }, [state?.phase, state?.message, start]);
 
-  useEffect(() => () => ref.current?.stop(), []);
+  useEffect(
+    () => () => {
+      ref.current?.stop();
+      if (ref.current) detachWalkRecorder(ref.current);
+    },
+    [],
+  );
 
   // A beacon added, moved or calibrated while live: continue from here with the new layout.
   const layoutKey = placements

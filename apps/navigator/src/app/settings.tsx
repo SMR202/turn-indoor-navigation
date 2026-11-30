@@ -10,6 +10,8 @@ import { deviceModel } from '../lib/device-profile';
 import { useCapabilities, usePerformance } from '../lib/performance';
 import { Icon } from '../components/icon';
 import { Divider, IconButton, T, Tap } from '../components/ui';
+import { WalkLogsRows } from '../components/walk-logs';
+import { walkLogsEnabled } from '../lib/walk-logs';
 import { usePrefs, useTheme } from '../theme';
 
 export default function Settings() {
@@ -187,6 +189,11 @@ export default function Settings() {
             onChange={(v) => setPrefs({ venueSetup: v })}
           />
         </Group>
+        {walkLogsEnabled ? (
+          <Group title="Walk logs (test build)">
+            <WalkLogsRows />
+          </Group>
+        ) : null}
         <Group title="Privacy">
           <Row
             icon="share"

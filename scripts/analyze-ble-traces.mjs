@@ -6,6 +6,7 @@ import {
   bleTraceRecordSchema,
   replayBleTrace,
   replayAssistedTrace,
+  traceFloorMap,
   DEFAULT_PROXIMITY_CONFIG,
 } from '@turn/positioning-core';
 
@@ -19,14 +20,9 @@ const median = (v) => {
 };
 const len = (a) =>
   a.slice(1).reduce((n, p, i) => n + Math.hypot(p.x - a[i].x, p.y - a[i].y), 0);
-let venueMap = null;
+let venue = null;
 try {
-  const v = JSON.parse(fs.readFileSync('work/private/venue.json', 'utf8'));
-  venueMap = {
-    floorId: v.floors[0].id,
-    walls: v.floors[0].walls,
-    walkable: v.floors[0].walkablePolygons,
-  };
+  venue = JSON.parse(fs.readFileSync('work/private/venue.json', 'utf8'));
 } catch {
   // No private venue: the map-aware replay is skipped.
 }
@@ -45,7 +41,7 @@ for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
   found++;
   const dur = t.samples.at(-1)?.t ?? 0;
   console.log(
-    `\n== ${f.slice(0, 10)} ${t.startedAt} ${t.mode} ${t.platform} walk=${t.navigationSessionId ?? '-'} duration≈${dur.toFixed(0)}s dropped=${t.droppedSamples}`,
+    `\n== ${f.slice(0, 10)} ${t.startedAt} ${t.mode} ${t.platform} floor=${t.floorId ?? '?'} walk=${t.navigationSessionId ?? '-'} duration≈${dur.toFixed(0)}s dropped=${t.droppedSamples}`,
   );
   console.log(
     'placements:',
@@ -82,14 +78,20 @@ for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.json'))) {
       console.log(
         `  end of walk: fused is ${Math.hypot(a.x - b.x, a.y - b.y).toFixed(1)} m from the raw walking estimate`,
       );
-    if (venueMap) {
-      const r = replayAssistedTrace(t, venueMap);
+    const floorMap = venue ? traceFloorMap(venue, t) : null;
+    if (floorMap?.map) {
+      const r = replayAssistedTrace(t, floorMap.map);
       const end = r.path.at(-1);
       console.log(
-        `  offline replay: ${r.path.length} points, ${r.proximityFixes} proximity fixes, final (${end?.x.toFixed(1)}, ${end?.y.toFixed(1)}) sigma ${end?.sigma.toFixed(1)} m`,
+        `  offline replay on ${floorMap.map.floorId}: ${r.path.length} points, ${r.proximityFixes} proximity fixes, final (${end?.x.toFixed(1)}, ${end?.y.toFixed(1)}) sigma ${end?.sigma.toFixed(1)} m`,
       );
-    }
+    } else if (floorMap)
+      console.log(`  offline replay skipped: ${floorMap.reason}`);
   }
+  if (t.pressure?.length || t.floorEvents?.length)
+    console.log(
+      `floor log: ${t.pressure?.length ?? 0} pressure samples, ${t.floorEvents?.length ?? 0} floor decisions (npm run replay:floors)`,
+    );
   const replay = replayBleTrace(t);
   console.log(
     `proximity replay with recorded config: ${replay.length} events (${replay.length === t.events.length ? 'matches' : 'DIFFERS from'} recorded)`,
