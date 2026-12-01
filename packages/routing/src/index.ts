@@ -7,6 +7,65 @@ export type RouteResult =
   | { status: 'ok'; route: Route }
   | { status: 'unreachable' | 'invalid-endpoint' };
 
+type Routable = {
+  nodes: Map<string, VenuePackage['nodes'][number]>;
+  graph: Graph;
+};
+/**
+ * The walk graph of a venue, built once per package object and step-free setting: a building has
+ * hundreds of edges, and lists and live guidance ask for many routes from the same package.
+ * Packages are treated as immutable (a changed map is a new object).
+ */
+const graphs = new WeakMap<VenuePackage, Map<boolean, Routable>>();
+function routable(venue: VenuePackage, stepFree: boolean): Routable {
+  let byMode = graphs.get(venue);
+  if (!byMode) graphs.set(venue, (byMode = new Map()));
+  const known = byMode.get(stepFree);
+  if (known) return known;
+  const graph = new Graph({ directed: true, multigraph: true });
+  for (const node of venue.nodes) graph.setNode(node.id);
+  for (const edge of venue.edges) {
+    if (stepFree && !edge.stepFree) continue;
+    graph.setEdge(edge.from, edge.to, edge.distanceMetres, edge.id);
+    if (edge.bidirectional)
+      graph.setEdge(edge.to, edge.from, edge.distanceMetres, edge.id);
+  }
+  const made = {
+    nodes: new Map(venue.nodes.map((node) => [node.id, node])),
+    graph,
+  };
+  byMode.set(stepFree, made);
+  return made;
+}
+function shortestPaths(
+  { graph }: Routable,
+  sourceNodeId: string,
+): ReturnType<typeof alg.dijkstra> {
+  return alg.dijkstra(
+    graph,
+    sourceNodeId,
+    (edge) => graph.edge(edge) as number,
+  );
+}
+
+/**
+ * Routing cost (metres-equivalent, stairs and lifts included) from one node to every node it can
+ * reach: one shortest-path run for a whole list of places, instead of one route per place.
+ */
+export function distancesFrom(
+  venue: VenuePackage,
+  sourceNodeId: string,
+  options: { stepFree?: boolean } = {},
+): Map<string, number> {
+  const r = routable(venue, options.stepFree ?? false);
+  const out = new Map<string, number>();
+  if (!r.nodes.has(sourceNodeId)) return out;
+  const paths = shortestPaths(r, sourceNodeId);
+  for (const [id, p] of Object.entries(paths))
+    if (Number.isFinite(p.distance)) out.set(id, p.distance);
+  return out;
+}
+
 /** Graphlib shortest paths behind TURN contracts. Call with a validated VenuePackage. */
 export function calculateRoute(
   venue: VenuePackage,
@@ -14,22 +73,11 @@ export function calculateRoute(
   destinationNodeId: string,
   options: { stepFree?: boolean } = {},
 ): RouteResult {
-  const nodes = new Map(venue.nodes.map((node) => [node.id, node]));
+  const r = routable(venue, options.stepFree ?? false);
+  const nodes = r.nodes;
   if (!nodes.has(sourceNodeId) || !nodes.has(destinationNodeId))
     return { status: 'invalid-endpoint' };
-  const graph = new Graph({ directed: true, multigraph: true });
-  for (const node of venue.nodes) graph.setNode(node.id);
-  for (const edge of venue.edges) {
-    if (options.stepFree && !edge.stepFree) continue;
-    graph.setEdge(edge.from, edge.to, edge.distanceMetres, edge.id);
-    if (edge.bidirectional)
-      graph.setEdge(edge.to, edge.from, edge.distanceMetres, edge.id);
-  }
-  const paths = alg.dijkstra(
-    graph,
-    sourceNodeId,
-    (edge) => graph.edge(edge) as number,
-  );
+  const paths = shortestPaths(r, sourceNodeId);
   const distanceMetres = paths[destinationNodeId]!.distance;
   if (!Number.isFinite(distanceMetres)) return { status: 'unreachable' };
   const nodeIds = [destinationNodeId];

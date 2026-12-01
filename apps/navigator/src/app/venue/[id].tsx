@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,7 +43,7 @@ import {
   roomCentre,
   roomNameAt,
 } from '@turn/positioning-runtime';
-import { calculateRoute } from '@turn/routing';
+import { distancesFrom } from '@turn/routing';
 import type { VenuePackage } from '@turn/venue-model';
 import { Icon } from '../../components/icon';
 import { Sheet } from '../../components/sheet';
@@ -478,12 +478,13 @@ function Experience({
   const floorLabel = (id: string | undefined) =>
     pkg.floors.find((f) => f.id === id)?.label ?? '';
 
-  // Walking distance from the start to every place, for list rows.
+  // Walking distance from the start to every place, for list rows: one shortest-path run.
   const distances = useMemo(() => {
+    const toNode = distancesFrom(pkg, origin.nodeId, { stepFree });
     const out = new Map<string, number>();
     for (const p of places) {
-      const r = calculateRoute(pkg, origin.nodeId, p.nodeId, { stepFree });
-      if (r.status === 'ok') out.set(p.id, r.route.distanceMetres);
+      const d = toNode.get(p.nodeId);
+      if (d !== undefined) out.set(p.id, d);
     }
     return out;
   }, [places, pkg, origin.nodeId, stepFree]);
@@ -1245,49 +1246,40 @@ function Experience({
   const savedHere = places.filter((p) => isSaved(p.id));
 
   // ---- Render ---------------------------------------------------------------------------------
-  const placeRow = (p: Place, i: number) => (
-    <Animated.View
-      key={p.id}
-      entering={FadeInDown.delay(Math.min(i, 8) * 35).duration(320)}
-    >
-      <Tap
-        onPress={() => select(p.id)}
-        scaleTo={0.985}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-          paddingHorizontal: 20,
-          paddingVertical: 11,
-        }}
-      >
-        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
-        <View style={{ flex: 1 }}>
-          <T v="callout" weight="600" lines={1}>
-            {p.name}
-          </T>
-          <T v="caption" color={c.textMuted} lines={1}>
-            {[
-              p.categoryLabel,
-              multiFloor ? p.floorLabel : null,
-              bundle.content.places[p.id]?.hours,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </T>
-        </View>
-        {distances.has(p.id) && (
-          <View style={{ alignItems: 'flex-end' }}>
-            <T v="caption" weight="600">
-              {formatDuration(distances.get(p.id)! / WALK_SPEED)}
-            </T>
-            <T v="caption" color={c.textSubtle}>
-              {formatDistance(distances.get(p.id)!)}
-            </T>
-          </View>
-        )}
-      </Tap>
-    </Animated.View>
+  // Rows are memoised with plain props: the screen re-renders on every live position update, and
+  // a building lists dozens of places.
+  const [allPlaces, setAllPlaces] = useState(false);
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const onRow = useCallback((id: string) => selectRef.current(id), []);
+  const placeRow = (p: Place, i: number) => {
+    const d = distances.get(p.id);
+    return (
+      <PlaceRow
+        key={p.id}
+        place={p}
+        index={i}
+        detail={[
+          p.categoryLabel,
+          multiFloor ? p.floorLabel : null,
+          bundle.content.places[p.id]?.hours,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        time={d === undefined ? null : formatDuration(d / WALK_SPEED)}
+        distance={d === undefined ? null : formatDistance(d)}
+        onSelect={onRow}
+      />
+    );
+  };
+  const nearestFirst = useMemo(
+    () =>
+      places
+        .slice()
+        .sort(
+          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
+        ),
+    [places, distances],
   );
 
   const browseSheet = (
@@ -1400,12 +1392,19 @@ function Experience({
         ))}
       </View>
       <Section title="All places" />
-      {places
-        .slice()
-        .sort(
-          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
-        )
-        .map(placeRow)}
+      {(allPlaces ? nearestFirst : nearestFirst.slice(0, LIST_FIRST)).map(
+        placeRow,
+      )}
+      {!allPlaces && nearestFirst.length > LIST_FIRST && (
+        <Tap
+          onPress={() => setAllPlaces(true)}
+          style={{ paddingHorizontal: 20, paddingVertical: 14 }}
+        >
+          <T v="callout" weight="600" color={c.accent}>
+            Show all {nearestFirst.length} places
+          </T>
+        </Tap>
+      )}
     </>
   );
 
@@ -3012,6 +3011,64 @@ function shortFloor(label: string, level: number) {
   if (n) return level < 0 ? `B${Math.abs(Number(n))}` : `L${n}`;
   return level < 0 ? `B${-level}` : `L${level}`;
 }
+
+/** Nearest places listed before "Show all": a building can list a hundred. */
+const LIST_FIRST = 25;
+
+const PlaceRow = memo(function PlaceRow({
+  place: p,
+  index,
+  detail,
+  time,
+  distance,
+  onSelect,
+}: {
+  place: Place;
+  index: number;
+  detail: string;
+  time: string | null;
+  distance: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(Math.min(index, 8) * 35).duration(320)}
+    >
+      <Tap
+        onPress={() => onSelect(p.id)}
+        scaleTo={0.985}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          paddingHorizontal: 20,
+          paddingVertical: 11,
+        }}
+      >
+        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
+        <View style={{ flex: 1 }}>
+          <T v="callout" weight="600" lines={1}>
+            {p.name}
+          </T>
+          <T v="caption" color={c.textMuted} lines={1}>
+            {detail}
+          </T>
+        </View>
+        {time !== null && (
+          <View style={{ alignItems: 'flex-end' }}>
+            <T v="caption" weight="600">
+              {time}
+            </T>
+            <T v="caption" color={c.textSubtle}>
+              {distance}
+            </T>
+          </View>
+        )}
+      </Tap>
+    </Animated.View>
+  );
+});
 
 function Section({ title }: { title: string }) {
   const { c } = useTheme();

@@ -105,3 +105,22 @@ describe('local routing', () => {
     expect(result.status === 'ok' && result.route.distanceMetres).toBe(24);
   });
 });
+
+describe('distances to every place', () => {
+  it('match one route per place, normally and step-free, from one shortest-path run', async () => {
+    const { demoCentre } = await import('@turn/venue-model');
+    const { distancesFrom } = await import('./index');
+    for (const stepFree of [false, true]) {
+      const all = distancesFrom(demoCentre, 'entrance', { stepFree });
+      for (const poi of demoCentre.pois) {
+        const r = calculateRoute(demoCentre, 'entrance', poi.nodeId, {
+          stepFree,
+        });
+        if (r.status === 'ok')
+          expect(all.get(poi.nodeId)).toBeCloseTo(r.route.distanceMetres, 6);
+        else expect(all.has(poi.nodeId)).toBe(false);
+      }
+    }
+    expect(distancesFrom(demoCentre, 'no-such-node').size).toBe(0);
+  });
+});
