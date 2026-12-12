@@ -70,11 +70,13 @@ export function Sheet({
       scheduleOnRN(onIndex, best);
     },
   };
-  // A gesture object attaches to one detector, so the header and the body each get their own.
-  const pan = usePanGesture(config);
-  const bodyPan = usePanGesture(config);
-  const a = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const atTop = index === snaps.length - 1;
+  // A gesture object attaches to one detector, so the header and the body each get their own. At
+  // the top the body's drag is switched off rather than its detector removed: removing it changed
+  // the tree around the list, so React rebuilt the whole list (and lost its scroll) at that snap.
+  const pan = usePanGesture(config);
+  const bodyPan = usePanGesture({ ...config, enabled: !atTop });
+  const a = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const body = (
     <ScrollView
       scrollEnabled={atTop}
@@ -120,13 +122,9 @@ export function Sheet({
           {header}
         </View>
       </GestureDetector>
-      {atTop ? (
-        body
-      ) : (
-        <GestureDetector gesture={bodyPan}>
-          <View style={{ flex: 1 }}>{body}</View>
-        </GestureDetector>
-      )}
+      <GestureDetector gesture={bodyPan}>
+        <View style={{ flex: 1 }}>{body}</View>
+      </GestureDetector>
     </Animated.View>
   );
 }

@@ -1,5 +1,5 @@
 import type { FeatureCollection } from 'geojson';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import {
   StyleSheet,
   TurboModuleRegistry,
@@ -39,6 +39,8 @@ import {
   PICK_PX,
   PICK_ROOM_LAYERS,
   pickPlace,
+  sameDotFrame,
+  type DotFrame,
   type Map3DProps,
 } from './map3d-shared';
 import { VenueMap } from './VenueMap';
@@ -56,8 +58,18 @@ export const mapEngine: 'maplibre' | 'svg' = ML ? 'maplibre' : 'svg';
 
 export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
   if (!ML) {
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { georef, ...svg } = props;
+    // The flat map ignores the 3D-only props; leaving them out keeps it from re-rendering when
+    // they change (the open rooms follow the dot, the follow camera follows progress).
+    const {
+      /* eslint-disable @typescript-eslint/no-unused-vars */
+      georef,
+      openRooms,
+      selectionStyle,
+      followCamera,
+      flat,
+      /* eslint-enable @typescript-eslint/no-unused-vars */
+      ...svg
+    } = props;
     return <VenueMap {...svg} />;
   }
   return <NativeMap {...props} ml={ML} />;
@@ -77,9 +89,12 @@ function NativeMap(props: Map3DProps & { ml: typeof MapLibre }) {
   const following = useRef(false);
   const bearing = useRef<number | null>(null);
   const dot = useRef<{ x: number; y: number } | null>(null);
-  const [userGeo, setUserGeo] = useState<FeatureCollection>(() =>
-    userData(props.user, g),
-  );
+  // The dot's geometry changes at frame rate while it glides. It goes to its own small source
+  // component (below), so only that source re-renders: setting it as this component's state made
+  // the whole map, with every source and layer, re-render about sixty times a second.
+  const userFeed = useRef<UserFeed | null>(null);
+  userFeed.current ??= new UserFeed(userData(props.user, g));
+  const setUserGeo = userFeed.current.set;
   const glyphs = `${apiBase() ?? 'http://localhost:8090'}/map/glyphs/{fontstack}/{range}.pbf`;
   const style = useMemo(
     // The room blocks change as rooms open, so they are a source of their own (below).
@@ -91,6 +106,10 @@ function NativeMap(props: Map3DProps & { ml: typeof MapLibre }) {
   const layers = useMemo(
     () => dynamicLayers(props.scene.palette),
     [props.scene],
+  );
+  const userLayers = useMemo(
+    () => layers.over.filter((l) => 'source' in l && l.source === 'user'),
+    [layers],
   );
   const bounds = sceneLngLatBounds(props.scene, g);
   const lngLatBounds: MapLibre.LngLatBounds = [
@@ -157,9 +176,13 @@ function NativeMap(props: Map3DProps & { ml: typeof MapLibre }) {
       return;
     }
     let lastCamera = 0;
+    let shown: DotFrame | null = null;
     const animator = new DotAnimator((f) => {
       dot.current = f;
-      setUserGeo(userData(f, g));
+      if (!sameDotFrame(f, shown)) {
+        shown = f;
+        setUserGeo(userData(f, g));
+      }
       if (!f || !following.current) return;
       const now = Date.now();
       // The native camera animates itself between our steps.
@@ -388,13 +411,45 @@ function NativeMap(props: Map3DProps & { ml: typeof MapLibre }) {
             <Layer key={l.id} {...(l as unknown as MapLibre.LayerProps)} />
           ))}
       </GeoJSONSource>
-      <GeoJSONSource id="user" data={userGeo}>
-        {layers.over
-          .filter((l) => 'source' in l && l.source === 'user')
-          .map((l) => (
-            <Layer key={l.id} {...(l as unknown as MapLibre.LayerProps)} />
-          ))}
-      </GeoJSONSource>
+      <UserSource feed={userFeed.current} ml={props.ml} layers={userLayers} />
     </Map>
   );
 }
+
+/** The dot's latest geometry, outside React state, for the one component that draws it. */
+class UserFeed {
+  private listeners = new Set<() => void>();
+  constructor(private value: FeatureCollection) {}
+  set = (value: FeatureCollection) => {
+    this.value = value;
+    for (const l of this.listeners) l();
+  };
+  get = () => this.value;
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+}
+
+/** The live dot's source: re-renders alone when the dot moves. */
+const UserSource = memo(function UserSource({
+  feed,
+  ml,
+  layers,
+}: {
+  feed: UserFeed;
+  ml: typeof MapLibre;
+  layers: ReturnType<typeof dynamicLayers>['over'];
+}) {
+  const { GeoJSONSource, Layer } = ml;
+  const data = useSyncExternalStore(feed.subscribe, feed.get, feed.get);
+  return (
+    <GeoJSONSource id="user" data={data}>
+      {layers.map((l) => (
+        <Layer key={l.id} {...(l as unknown as MapLibre.LayerProps)} />
+      ))}
+    </GeoJSONSource>
+  );
+});

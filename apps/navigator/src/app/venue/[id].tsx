@@ -43,7 +43,7 @@ import {
   roomCentre,
   roomNameAt,
 } from '@turn/positioning-runtime';
-import { calculateRoute } from '@turn/routing';
+import { routeDistances } from '@turn/routing';
 import type { VenuePackage } from '@turn/venue-model';
 import { Icon } from '../../components/icon';
 import { Sheet } from '../../components/sheet';
@@ -469,12 +469,15 @@ function Experience({
   const floorLabel = (id: string | undefined) =>
     pkg.floors.find((f) => f.id === id)?.label ?? '';
 
-  // Walking distance from the start to every place, for list rows.
+  // Walking distance from the start to every place, for list rows: one shortest-path search from
+  // the start reaches every place (it used to be one full route per place, redone whenever the
+  // live position passed a new node).
   const distances = useMemo(() => {
+    const byNode = routeDistances(pkg, origin.nodeId, { stepFree });
     const out = new Map<string, number>();
     for (const p of places) {
-      const r = calculateRoute(pkg, origin.nodeId, p.nodeId, { stepFree });
-      if (r.status === 'ok') out.set(p.id, r.route.distanceMetres);
+      const d = byNode.get(p.nodeId);
+      if (d !== undefined) out.set(p.id, d);
     }
     return out;
   }, [places, pkg, origin.nodeId, stepFree]);
@@ -815,7 +818,11 @@ function Experience({
     start.headingRad,
     mode.kind,
     route,
-    at,
+    // The journey position is a new object on every render: depend on what is read from it.
+    at?.x,
+    at?.y,
+    at?.floorId,
+    at?.headingRad,
     guidance,
     atMarker,
     start.point,
@@ -839,24 +846,31 @@ function Experience({
   const [flatChoice, setFlat] = useState<boolean | null>(null);
   const flat = flatChoice ?? !performance.settings.map3d;
   const routing3d = routing && destination?.floorId === floorId;
-  const openRooms = useMemo(
+  // Rooms along the route only change with the route; the walker's room is looked up on its own,
+  // so a moving dot no longer walks the whole route through every room on each update.
+  const routeRooms = useMemo(
     () =>
       openRoomIds(scene, {
-        user: here && (dotFloor ?? liveFloor) === floorId ? here : null,
         route: shownLeg?.points ?? null,
         keep: routing3d ? [destination?.roomId] : [],
       }),
-    [
-      scene,
-      here,
-      dotFloor,
-      liveFloor,
-      floorId,
-      shownLeg,
-      routing3d,
-      destination,
-    ],
+    [scene, shownLeg, routing3d, destination],
   );
+  const userAt = here && (dotFloor ?? liveFloor) === floorId ? here : null;
+  const userRooms = useMemo(
+    () => (userAt ? openRoomIds(scene, { user: userAt }) : []),
+    [scene, userAt],
+  );
+  // The same list object while its rooms stay the same, so a moving dot does not redraw the map.
+  const openRoomsKept = useRef<string[]>([]);
+  const openRooms = useMemo(() => {
+    const next = [...new Set([...routeRooms, ...userRooms])].sort();
+    const kept = openRoomsKept.current;
+    if (kept.length === next.length && kept.every((id, i) => id === next[i]))
+      return kept;
+    openRoomsKept.current = next;
+    return next;
+  }, [routeRooms, userRooms]);
   const walkedLeg = route?.legs[liveLeg] ?? null;
   const nextManoeuvre = route
     ? (route.steps.find(
@@ -1899,7 +1913,41 @@ function Experience({
         route.distanceMetres * (1 - walked / Math.max(0.01, route.length)),
       )
     : 0;
-  const transitionMarkers = (() => {
+  // The map is memoised: hand it the same callbacks on every render (they read the latest state
+  // through a ref), or every position update re-renders the whole map with the screen.
+  const mapTap = useRef<((p: P) => void) | undefined>(undefined);
+  mapTap.current = pick
+    ? pickTap
+    : mode.kind === 'navigate' &&
+        guidance === 'live' &&
+        livePhase === 'tracking'
+      ? (p) => {
+          const apply = () => {
+            live.correct(p);
+            setFollow(true);
+          };
+          if (Platform.OS === 'web') {
+            if (globalThis.confirm?.('Set your position here?')) apply();
+          } else
+            Alert.alert(
+              'Set your position here?',
+              'Use this when the dot is clearly in the wrong place.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Set position', onPress: apply },
+              ],
+            );
+        }
+      : undefined;
+  const mapTapNow = mapTap.current !== undefined;
+  const onMapTap = useCallback((p: P) => mapTap.current?.(p), []);
+  const onGesture = useCallback(() => {
+    lastGesture.current = Date.now();
+    setFollow(false);
+    setTurned(true);
+  }, []);
+  // Kept as one value between renders so the map does not redraw its markers every update.
+  const transitionMarkers = useMemo(() => {
     if (!route || !shownLeg) return [];
     const out: {
       key: string;
@@ -1928,7 +1976,8 @@ function Experience({
         icon: 'stairs',
       });
     return out;
-  })();
+    // floorLabel only reads pkg.
+  }, [route, shownLeg, shownLegIndex, pkg]);
   return (
     <View style={{ flex: 1, backgroundColor: map.land, overflow: 'hidden' }}>
       <VenueMap3D
@@ -1962,37 +2011,8 @@ function Experience({
         follow={(navigating || live.running) && follow}
         onSelect={select}
         onCenterChange={pick?.stage === 'where' ? setMapCenter : undefined}
-        onMapTap={
-          pick
-            ? pickTap
-            : mode.kind === 'navigate' &&
-                guidance === 'live' &&
-                livePhase === 'tracking'
-              ? (p) => {
-                  const apply = () => {
-                    live.correct(p);
-                    setFollow(true);
-                  };
-                  if (Platform.OS === 'web') {
-                    if (globalThis.confirm?.('Set your position here?'))
-                      apply();
-                  } else
-                    Alert.alert(
-                      'Set your position here?',
-                      'Use this when the dot is clearly in the wrong place.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Set position', onPress: apply },
-                      ],
-                    );
-                }
-              : undefined
-        }
-        onGesture={() => {
-          lastGesture.current = Date.now();
-          setFollow(false);
-          setTurned(true);
-        }}
+        onMapTap={mapTapNow ? onMapTap : undefined}
+        onGesture={onGesture}
       />
       {pick?.stage === 'where' && (
         // The pin stays still; the map moves under it. Its tip is the chosen spot.
