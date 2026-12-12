@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { demoCentre, sampleVenue } from '@turn/venue-model';
+import { demoCentre, sampleVenue, segmentsCross } from '@turn/venue-model';
 import {
   buildFusionMap,
   etaMinutes,
@@ -27,6 +27,37 @@ it('snaps to the nearest node and anchor on the same floor', () => {
   expect(Math.hypot(node.x - a.position.x, node.y - a.position.y)).toBeLessThan(
     5,
   );
+});
+it('picks the same nearest node as checking every node against every wall', () => {
+  // The old rule, kept here as the reference: the nearest node with a clear line, else the nearest.
+  const reference = (p: { x: number; y: number }) => {
+    const floor = sampleVenue.floors[0]!;
+    const nodes = sampleVenue.nodes.filter((n) => n.floorId === floorId);
+    const clear = nodes.filter(
+      (n) =>
+        !floor.walls.some((w) => segmentsCross(p as never, n, w.from, w.to)),
+    );
+    const pool = clear.length ? clear : nodes;
+    return pool.reduce(
+      (best, n) =>
+        Math.hypot(n.x - p.x, n.y - p.y) <
+        Math.hypot(best.x - p.x, best.y - p.y)
+          ? n
+          : best,
+      pool[0]!,
+    );
+  };
+  const xs = sampleVenue.nodes.map((n) => n.x);
+  const ys = sampleVenue.nodes.map((n) => n.y);
+  const [x0, x1] = [Math.min(...xs) - 5, Math.max(...xs) + 5];
+  const [y0, y1] = [Math.min(...ys) - 5, Math.max(...ys) + 5];
+  for (let i = 0; i <= 24; i++)
+    for (let j = 0; j <= 24; j++) {
+      const p = { x: x0 + ((x1 - x0) * i) / 24, y: y0 + ((y1 - y0) * j) / 24 };
+      expect(nearestRoutableNode(sampleVenue, floorId, p).id).toBe(
+        reference(p).id,
+      );
+    }
 });
 it('returns only the remaining part of a route and a heading along it', () => {
   const route = [
