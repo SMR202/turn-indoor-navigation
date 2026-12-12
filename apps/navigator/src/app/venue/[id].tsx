@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -124,7 +124,15 @@ export default function VenueScreen() {
       }}
     >
       {state.status === 'loading' ? (
-        <ActivityIndicator color={c.accent} />
+        <Animated.View
+          entering={FadeIn.delay(150).duration(motion.duration.base)}
+          style={{ alignItems: 'center', gap: 12 }}
+        >
+          <ActivityIndicator color={c.accent} />
+          <T v="caption" color={c.textMuted}>
+            Opening the map…
+          </T>
+        </Animated.View>
       ) : (
         <>
           <Icon name="offline" size={34} color={c.textSubtle} />
@@ -1251,49 +1259,29 @@ function Experience({
   const savedHere = places.filter((p) => isSaved(p.id));
 
   // ---- Render ---------------------------------------------------------------------------------
+  // Rows are memoised: a position update or a new distance elsewhere does not redraw the list.
+  const selectNow = useRef(select);
+  selectNow.current = select;
+  const onRow = useCallback((id: string) => selectNow.current(id), []);
   const placeRow = (p: Place, i: number) => (
-    <Animated.View
+    <PlaceRow
       key={p.id}
-      entering={FadeInDown.delay(Math.min(i, 8) * 35).duration(320)}
-    >
-      <Tap
-        onPress={() => select(p.id)}
-        scaleTo={0.985}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-          paddingHorizontal: 20,
-          paddingVertical: 11,
-        }}
-      >
-        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
-        <View style={{ flex: 1 }}>
-          <T v="callout" weight="600" lines={1}>
-            {p.name}
-          </T>
-          <T v="caption" color={c.textMuted} lines={1}>
-            {[
-              p.categoryLabel,
-              multiFloor ? p.floorLabel : null,
-              bundle.content.places[p.id]?.hours,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </T>
-        </View>
-        {distances.has(p.id) && (
-          <View style={{ alignItems: 'flex-end' }}>
-            <T v="caption" weight="600">
-              {formatDuration(distances.get(p.id)! / WALK_SPEED)}
-            </T>
-            <T v="caption" color={c.textSubtle}>
-              {formatDistance(distances.get(p.id)!)}
-            </T>
-          </View>
-        )}
-      </Tap>
-    </Animated.View>
+      place={p}
+      index={i}
+      multiFloor={multiFloor}
+      hours={bundle.content.places[p.id]?.hours}
+      distance={distances.get(p.id)}
+      onSelect={onRow}
+    />
+  );
+  const placesByDistance = useMemo(
+    () =>
+      places
+        .slice()
+        .sort(
+          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
+        ),
+    [places, distances],
   );
 
   const browseSheet = (
@@ -1406,12 +1394,7 @@ function Experience({
         ))}
       </View>
       <Section title="All places" />
-      {places
-        .slice()
-        .sort(
-          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
-        )
-        .map(placeRow)}
+      {placesByDistance.map(placeRow)}
     </>
   );
 
@@ -3025,6 +3008,70 @@ function Experience({
 }
 
 /** Compact floor button text: "G", "L1", "B1"… */
+/** Rows below the first screenful appear without an entrance animation: nobody sees it there. */
+const ANIMATED_ROWS = 12;
+
+const PlaceRow = memo(function PlaceRow({
+  place: p,
+  index: i,
+  multiFloor,
+  hours,
+  distance,
+  onSelect,
+}: {
+  place: Place;
+  index: number;
+  multiFloor: boolean;
+  hours: string | undefined;
+  distance: number | undefined;
+  onSelect: (placeId: string) => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <Animated.View
+      entering={
+        i < ANIMATED_ROWS
+          ? FadeInDown.delay(Math.min(i, 8) * 35).duration(320)
+          : undefined
+      }
+    >
+      <Tap
+        onPress={() => onSelect(p.id)}
+        scaleTo={0.985}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          paddingHorizontal: 20,
+          paddingVertical: 11,
+        }}
+      >
+        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
+        <View style={{ flex: 1 }}>
+          <T v="callout" weight="600" lines={1}>
+            {p.name}
+          </T>
+          <T v="caption" color={c.textMuted} lines={1}>
+            {[p.categoryLabel, multiFloor ? p.floorLabel : null, hours]
+              .filter(Boolean)
+              .join(' · ')}
+          </T>
+        </View>
+        {distance !== undefined && (
+          <View style={{ alignItems: 'flex-end' }}>
+            <T v="caption" weight="600">
+              {formatDuration(distance / WALK_SPEED)}
+            </T>
+            <T v="caption" color={c.textSubtle}>
+              {formatDistance(distance)}
+            </T>
+          </View>
+        )}
+      </Tap>
+    </Animated.View>
+  );
+});
+
 function shortFloor(label: string, level: number) {
   if (/ground/i.test(label) || level === 0) return 'G';
   const n = /(-?\d+)/.exec(label)?.[1];
