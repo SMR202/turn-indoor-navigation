@@ -82,6 +82,7 @@ import { searchPlaces, suggestions } from '../../lib/search';
 import { OfferEngine, type Offer, type OfferMemory } from '../../lib/offers';
 import { placementsFor, useBeaconLayout } from '../../lib/beacons';
 import { useLiveSession } from '../../lib/live';
+import { SmoothnessMeter } from '../../components/smoothness-meter';
 import { useVenueOrientation } from '../../lib/orientation';
 import { useDeviceProfile } from '../../lib/device-profile';
 import { usePerformance } from '../../lib/performance';
@@ -2014,6 +2015,13 @@ function Experience({
         onMapTap={mapTapNow ? onMapTap : undefined}
         onGesture={onGesture}
       />
+      {prefs.smoothnessMeter && (
+        <SmoothnessMeter
+          venueId={venueId}
+          positioning={live.workTiming}
+          top={insets.top + 2}
+        />
+      )}
       {pick?.stage === 'where' && (
         // The pin stays still; the map moves under it. Its tip is the chosen spot.
         <View

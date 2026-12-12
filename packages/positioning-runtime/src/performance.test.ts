@@ -3,7 +3,9 @@ import {
   capabilityNotes,
   FrameMeter,
   performanceTier,
+  summarizeTimes,
   TIER_SETTINGS,
+  TimingRing,
 } from './performance';
 
 describe('performance tier', () => {
@@ -89,5 +91,33 @@ describe('capabilities in plain words', () => {
         barometer: true,
       }),
     ).toHaveLength(1);
+  });
+});
+
+describe('timing summaries', () => {
+  it('reports the median, the slow tail and the share of slow frames', () => {
+    const gaps = [...Array(90).fill(16.7), ...Array(10).fill(50)];
+    const s = summarizeTimes(gaps)!;
+    expect(s.count).toBe(100);
+    expect(s.medianMs).toBe(16.7);
+    expect(s.p95Ms).toBe(50);
+    expect(s.maxMs).toBe(50);
+    expect(s.slowShare).toBeCloseTo(0.1);
+  });
+  it('measures slow frames against a given normal frame', () => {
+    expect(summarizeTimes([10, 10, 20, 30], 16.7)!.slowShare).toBe(0.25);
+  });
+  it('ignores values that are not times, and has nothing to say without any', () => {
+    expect(summarizeTimes([])).toBeNull();
+    expect(summarizeTimes([Number.NaN, -1])).toBeNull();
+    expect(summarizeTimes([Number.NaN, 4])!.count).toBe(1);
+  });
+  it('keeps only the latest timings in the ring', () => {
+    const ring = new TimingRing(3);
+    for (const t of [100, 1, 2, 3]) ring.add(t);
+    expect(ring.size).toBe(3);
+    expect(ring.summary()!.maxMs).toBe(3);
+    ring.clear();
+    expect(ring.summary()).toBeNull();
   });
 });
