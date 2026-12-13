@@ -374,10 +374,21 @@ function Experience({
   const [here, setHere] = useState<P | null>(null);
   useEffect(() => {
     let last = 0;
+    let shown: P | null = null;
     return liveDot.subscribe((p) => {
       const now = Date.now();
       if (!p || navLiveRef.current || now - last >= 1000) {
         last = now;
+        // While browsing, a dot that has barely moved (standing still, or the filter's small
+        // wobble) does not redraw the whole screen: the map's own dot still moves.
+        if (
+          p &&
+          shown &&
+          !navLiveRef.current &&
+          Math.hypot(p.x - shown.x, p.y - shown.y) < BROWSE_MOVE_METRES
+        )
+          return;
+        shown = p;
         setHere(p);
       }
     });
@@ -1216,18 +1227,23 @@ function Experience({
       })),
     [places, bundle],
   );
+  // Typing stays immediate: the search and its list follow at a lower priority, so a long list
+  // never holds up the next key.
+  const searchQuery = useDeferredValue(query);
   const results = useMemo<Place[]>(
     () =>
-      searchPlaces(searchable, query, {
+      searchPlaces(searchable, searchQuery, {
         category,
         distance: (id) => distances.get(id),
       }).map((h) => h.item),
-    [searchable, query, category, distances],
+    [searchable, searchQuery, category, distances],
   );
   const didYouMean = useMemo(
     () =>
-      query.trim() && !results.length ? suggestions(searchable, query) : [],
-    [searchable, query, results.length],
+      searchQuery.trim() && !results.length
+        ? suggestions(searchable, searchQuery)
+        : [],
+    [searchable, searchQuery, results.length],
   );
   // A search that finds nothing is worth telling the venue about (anonymously), once it settles.
   useEffect(() => {
@@ -3008,6 +3024,9 @@ function Experience({
 }
 
 /** Compact floor button text: "G", "L1", "B1"… */
+/** While browsing, the screen follows the dot only once it has moved this far (m). */
+const BROWSE_MOVE_METRES = 0.3;
+
 /** Rows below the first screenful appear without an entrance animation: nobody sees it there. */
 const ANIMATED_ROWS = 12;
 
