@@ -45,6 +45,8 @@ import {
   PICK_PX,
   PICK_ROOM_LAYERS,
   pickPlace,
+  sameDotFrame,
+  type DotFrame,
   type Map3DProps,
 } from './map3d-shared';
 
@@ -304,10 +306,14 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
       return;
     }
     let lastFrame = performance.now();
+    let shown: DotFrame | null = null;
     const animator = new DotAnimator((f) => {
       const m = map.current;
       dot.current = f ? { x: f.x, y: f.y, heading: f.heading } : null;
-      setData('user', userData(f, g));
+      if (!sameDotFrame(f, shown)) {
+        shown = f;
+        setData('user', userData(f, g));
+      }
       const now = performance.now();
       const dt = now - lastFrame;
       lastFrame = now;

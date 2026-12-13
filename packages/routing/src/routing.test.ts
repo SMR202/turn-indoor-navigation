@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { routeSchema } from '@turn/contracts';
 import { parseVenuePackage, sampleVenue } from '@turn/venue-model';
-import { calculateRoute } from './index';
+import { calculateRoute, routeDistances } from './index';
 
 describe('local routing', () => {
   it('reports floor transition and arrival while honoring stair access', () => {
@@ -103,5 +103,27 @@ describe('local routing', () => {
     });
     const result = calculateRoute(venue, 'entrance', 'cafe');
     expect(result.status === 'ok' && result.route.distanceMetres).toBe(24);
+  });
+  it('gives every reachable distance from one search, matching single routes', () => {
+    for (const stepFree of [false, true]) {
+      const all = routeDistances(sampleVenue, 'entrance', { stepFree });
+      for (const node of sampleVenue.nodes) {
+        const r = calculateRoute(sampleVenue, 'entrance', node.id, {
+          stepFree,
+        });
+        if (r.status === 'ok')
+          expect(all.get(node.id)).toBeCloseTo(r.route.distanceMetres, 9);
+        else expect(all.has(node.id)).toBe(false);
+      }
+    }
+    expect(routeDistances(sampleVenue, 'missing').size).toBe(0);
+  });
+  it('builds a fresh graph when a package is edited in place', () => {
+    const venue = structuredClone(sampleVenue);
+    expect(calculateRoute(venue, 'entrance', 'cafe').status).toBe('ok');
+    venue.edges = [];
+    expect(calculateRoute(venue, 'entrance', 'cafe').status).toBe(
+      'unreachable',
+    );
   });
 });

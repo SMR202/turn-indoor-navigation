@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ScrollView, Switch, View } from 'react-native';
 import { hapticsAvailable, voiceAvailable } from '../lib/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { apiBase } from '../lib/api';
 import { capabilityNotes } from '@turn/positioning-runtime';
 import { deviceModel } from '../lib/device-profile';
 import { useCapabilities, usePerformance } from '../lib/performance';
+import { describeReading, lastReading } from '../lib/smoothness';
 import { Icon } from '../components/icon';
 import { Divider, IconButton, T, Tap } from '../components/ui';
 import { usePrefs, useTheme } from '../theme';
@@ -18,6 +19,7 @@ export default function Settings() {
   const insets = useSafeAreaInsets();
   const performance = usePerformance(prefs.simpleMap);
   const capabilities = useCapabilities();
+  const [reading] = useState(lastReading);
   const tierName = {
     full: 'Full detail',
     balanced: 'Balanced',
@@ -168,6 +170,24 @@ export default function Settings() {
             value={prefs.simpleMap}
             onChange={(v) => setPrefs({ simpleMap: v })}
           />
+          <Divider inset={56} />
+          <Row
+            icon="sliders"
+            title="Smoothness meter"
+            detail="A small line at the top of a venue: frames a second, the share of slow frames and the time positioning takes. For comparing phones and app versions."
+            value={prefs.smoothnessMeter}
+            onChange={(v) => setPrefs({ smoothnessMeter: v })}
+          />
+          {prefs.smoothnessMeter && reading && (
+            <>
+              <Divider inset={56} />
+              <Info
+                icon="info"
+                title={`Last venue visit, ${new Date(reading.at).toLocaleString()}`}
+                detail={describeReading(reading)}
+              />
+            </>
+          )}
         </Group>
         <Group title="Offers">
           <Row

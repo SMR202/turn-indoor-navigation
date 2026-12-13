@@ -315,6 +315,8 @@ export function useLiveSession(
     (): LiveHeading | null => ref.current?.heading() ?? null,
     [],
   );
+  /** How long each motion event took to handle lately (for the smoothness meter). */
+  const workTiming = useCallback(() => ref.current?.workTiming() ?? null, []);
   const usable = useMemo(
     () => placements.filter((b) => b.referenceRssi !== undefined),
     [placements],
@@ -340,6 +342,7 @@ export function useLiveSession(
     onFix,
     setRoute,
     heading,
+    workTiming,
     canLocate,
     locate,
     beaconCount: usable.length,

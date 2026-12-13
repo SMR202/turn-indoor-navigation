@@ -49,7 +49,12 @@ export default function BeaconsScreen() {
         }}
       >
         {state.status === 'loading' ? (
-          <ActivityIndicator color={c.accent} />
+          <>
+            <ActivityIndicator color={c.accent} />
+            <T v="caption" color={c.textMuted}>
+              Opening beacon setup…
+            </T>
+          </>
         ) : (
           <T v="callout" color={c.danger}>
             {state.message}

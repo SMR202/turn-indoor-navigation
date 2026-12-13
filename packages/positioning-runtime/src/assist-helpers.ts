@@ -77,18 +77,18 @@ export function nearestRoutableNode(
 ) {
   const floor = venue.floors.find((f) => f.id === floorId);
   const nodes = venue.nodes.filter((n) => n.floorId === floorId);
-  const clear = nodes.filter(
-    (n) =>
-      !floor?.walls.some((w) => segmentsCross(p as never, n, w.from, w.to)),
-  );
-  const pool = clear.length ? clear : nodes;
-  return pool.reduce(
-    (best, n) =>
-      Math.hypot(n.x - p.x, n.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y)
-        ? n
-        : best,
-    pool[0]!,
-  );
+  // Nearest first (a stable sort keeps the earlier node on a tie), so the first node with a clear
+  // line is the answer. Testing every node against every wall cost nodes x walls segment checks on
+  // each position update (a second or a third of a second apart while walking), which stalled the
+  // JavaScript thread on plan-derived floors with thousands of each.
+  const byDistance = nodes
+    .map((n) => ({ n, d: Math.hypot(n.x - p.x, n.y - p.y) }))
+    .sort((a, b) => a.d - b.d);
+  const walls = floor?.walls ?? [];
+  for (const { n } of byDistance)
+    if (!walls.some((w) => segmentsCross(p as never, n, w.from, w.to)))
+      return n;
+  return byDistance[0]?.n as (typeof nodes)[number];
 }
 
 export function nearestAnchor(venue: VenuePackage, floorId: string, p: P) {

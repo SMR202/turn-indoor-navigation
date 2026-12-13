@@ -1,5 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -43,7 +51,7 @@ import {
   roomCentre,
   roomNameAt,
 } from '@turn/positioning-runtime';
-import { calculateRoute } from '@turn/routing';
+import { routeDistances } from '@turn/routing';
 import type { VenuePackage } from '@turn/venue-model';
 import { Icon } from '../../components/icon';
 import { Sheet } from '../../components/sheet';
@@ -82,6 +90,7 @@ import { searchPlaces, suggestions } from '../../lib/search';
 import { OfferEngine, type Offer, type OfferMemory } from '../../lib/offers';
 import { placementsFor, useBeaconLayout } from '../../lib/beacons';
 import { useLiveSession } from '../../lib/live';
+import { SmoothnessMeter } from '../../components/smoothness-meter';
 import { useVenueOrientation } from '../../lib/orientation';
 import { useDeviceProfile } from '../../lib/device-profile';
 import { usePerformance } from '../../lib/performance';
@@ -123,7 +132,15 @@ export default function VenueScreen() {
       }}
     >
       {state.status === 'loading' ? (
-        <ActivityIndicator color={c.accent} />
+        <Animated.View
+          entering={FadeIn.delay(150).duration(motion.duration.base)}
+          style={{ alignItems: 'center', gap: 12 }}
+        >
+          <ActivityIndicator color={c.accent} />
+          <T v="caption" color={c.textMuted}>
+            Opening the map…
+          </T>
+        </Animated.View>
       ) : (
         <>
           <Icon name="offline" size={34} color={c.textSubtle} />
@@ -365,10 +382,21 @@ function Experience({
   const [here, setHere] = useState<P | null>(null);
   useEffect(() => {
     let last = 0;
+    let shown: P | null = null;
     return liveDot.subscribe((p) => {
       const now = Date.now();
       if (!p || navLiveRef.current || now - last >= 1000) {
         last = now;
+        // While browsing, a dot that has barely moved (standing still, or the filter's small
+        // wobble) does not redraw the whole screen: the map's own dot still moves.
+        if (
+          p &&
+          shown &&
+          !navLiveRef.current &&
+          Math.hypot(p.x - shown.x, p.y - shown.y) < BROWSE_MOVE_METRES
+        )
+          return;
+        shown = p;
         setHere(p);
       }
     });
@@ -469,12 +497,15 @@ function Experience({
   const floorLabel = (id: string | undefined) =>
     pkg.floors.find((f) => f.id === id)?.label ?? '';
 
-  // Walking distance from the start to every place, for list rows.
+  // Walking distance from the start to every place, for list rows: one shortest-path search from
+  // the start reaches every place (it used to be one full route per place, redone whenever the
+  // live position passed a new node).
   const distances = useMemo(() => {
+    const byNode = routeDistances(pkg, origin.nodeId, { stepFree });
     const out = new Map<string, number>();
     for (const p of places) {
-      const r = calculateRoute(pkg, origin.nodeId, p.nodeId, { stepFree });
-      if (r.status === 'ok') out.set(p.id, r.route.distanceMetres);
+      const d = byNode.get(p.nodeId);
+      if (d !== undefined) out.set(p.id, d);
     }
     return out;
   }, [places, pkg, origin.nodeId, stepFree]);
@@ -815,7 +846,11 @@ function Experience({
     start.headingRad,
     mode.kind,
     route,
-    at,
+    // The journey position is a new object on every render: depend on what is read from it.
+    at?.x,
+    at?.y,
+    at?.floorId,
+    at?.headingRad,
     guidance,
     atMarker,
     start.point,
@@ -839,24 +874,31 @@ function Experience({
   const [flatChoice, setFlat] = useState<boolean | null>(null);
   const flat = flatChoice ?? !performance.settings.map3d;
   const routing3d = routing && destination?.floorId === floorId;
-  const openRooms = useMemo(
+  // Rooms along the route only change with the route; the walker's room is looked up on its own,
+  // so a moving dot no longer walks the whole route through every room on each update.
+  const routeRooms = useMemo(
     () =>
       openRoomIds(scene, {
-        user: here && (dotFloor ?? liveFloor) === floorId ? here : null,
         route: shownLeg?.points ?? null,
         keep: routing3d ? [destination?.roomId] : [],
       }),
-    [
-      scene,
-      here,
-      dotFloor,
-      liveFloor,
-      floorId,
-      shownLeg,
-      routing3d,
-      destination,
-    ],
+    [scene, shownLeg, routing3d, destination],
   );
+  const userAt = here && (dotFloor ?? liveFloor) === floorId ? here : null;
+  const userRooms = useMemo(
+    () => (userAt ? openRoomIds(scene, { user: userAt }) : []),
+    [scene, userAt],
+  );
+  // The same list object while its rooms stay the same, so a moving dot does not redraw the map.
+  const openRoomsKept = useRef<string[]>([]);
+  const openRooms = useMemo(() => {
+    const next = [...new Set([...routeRooms, ...userRooms])].sort();
+    const kept = openRoomsKept.current;
+    if (kept.length === next.length && kept.every((id, i) => id === next[i]))
+      return kept;
+    openRoomsKept.current = next;
+    return next;
+  }, [routeRooms, userRooms]);
   const walkedLeg = route?.legs[liveLeg] ?? null;
   const nextManoeuvre = route
     ? (route.steps.find(
@@ -1193,18 +1235,23 @@ function Experience({
       })),
     [places, bundle],
   );
+  // Typing stays immediate: the search and its list follow at a lower priority, so a long list
+  // never holds up the next key.
+  const searchQuery = useDeferredValue(query);
   const results = useMemo<Place[]>(
     () =>
-      searchPlaces(searchable, query, {
+      searchPlaces(searchable, searchQuery, {
         category,
         distance: (id) => distances.get(id),
       }).map((h) => h.item),
-    [searchable, query, category, distances],
+    [searchable, searchQuery, category, distances],
   );
   const didYouMean = useMemo(
     () =>
-      query.trim() && !results.length ? suggestions(searchable, query) : [],
-    [searchable, query, results.length],
+      searchQuery.trim() && !results.length
+        ? suggestions(searchable, searchQuery)
+        : [],
+    [searchable, searchQuery, results.length],
   );
   // A search that finds nothing is worth telling the venue about (anonymously), once it settles.
   useEffect(() => {
@@ -1236,49 +1283,29 @@ function Experience({
   const savedHere = places.filter((p) => isSaved(p.id));
 
   // ---- Render ---------------------------------------------------------------------------------
+  // Rows are memoised: a position update or a new distance elsewhere does not redraw the list.
+  const selectNow = useRef(select);
+  selectNow.current = select;
+  const onRow = useCallback((id: string) => selectNow.current(id), []);
   const placeRow = (p: Place, i: number) => (
-    <Animated.View
+    <PlaceRow
       key={p.id}
-      entering={FadeInDown.delay(Math.min(i, 8) * 35).duration(320)}
-    >
-      <Tap
-        onPress={() => select(p.id)}
-        scaleTo={0.985}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-          paddingHorizontal: 20,
-          paddingVertical: 11,
-        }}
-      >
-        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
-        <View style={{ flex: 1 }}>
-          <T v="callout" weight="600" lines={1}>
-            {p.name}
-          </T>
-          <T v="caption" color={c.textMuted} lines={1}>
-            {[
-              p.categoryLabel,
-              multiFloor ? p.floorLabel : null,
-              bundle.content.places[p.id]?.hours,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </T>
-        </View>
-        {distances.has(p.id) && (
-          <View style={{ alignItems: 'flex-end' }}>
-            <T v="caption" weight="600">
-              {formatDuration(distances.get(p.id)! / WALK_SPEED)}
-            </T>
-            <T v="caption" color={c.textSubtle}>
-              {formatDistance(distances.get(p.id)!)}
-            </T>
-          </View>
-        )}
-      </Tap>
-    </Animated.View>
+      place={p}
+      index={i}
+      multiFloor={multiFloor}
+      hours={bundle.content.places[p.id]?.hours}
+      distance={distances.get(p.id)}
+      onSelect={onRow}
+    />
+  );
+  const placesByDistance = useMemo(
+    () =>
+      places
+        .slice()
+        .sort(
+          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
+        ),
+    [places, distances],
   );
 
   const browseSheet = (
@@ -1391,12 +1418,7 @@ function Experience({
         ))}
       </View>
       <Section title="All places" />
-      {places
-        .slice()
-        .sort(
-          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
-        )
-        .map(placeRow)}
+      {placesByDistance.map(placeRow)}
     </>
   );
 
@@ -1899,7 +1921,41 @@ function Experience({
         route.distanceMetres * (1 - walked / Math.max(0.01, route.length)),
       )
     : 0;
-  const transitionMarkers = (() => {
+  // The map is memoised: hand it the same callbacks on every render (they read the latest state
+  // through a ref), or every position update re-renders the whole map with the screen.
+  const mapTap = useRef<((p: P) => void) | undefined>(undefined);
+  mapTap.current = pick
+    ? pickTap
+    : mode.kind === 'navigate' &&
+        guidance === 'live' &&
+        livePhase === 'tracking'
+      ? (p) => {
+          const apply = () => {
+            live.correct(p);
+            setFollow(true);
+          };
+          if (Platform.OS === 'web') {
+            if (globalThis.confirm?.('Set your position here?')) apply();
+          } else
+            Alert.alert(
+              'Set your position here?',
+              'Use this when the dot is clearly in the wrong place.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Set position', onPress: apply },
+              ],
+            );
+        }
+      : undefined;
+  const mapTapNow = mapTap.current !== undefined;
+  const onMapTap = useCallback((p: P) => mapTap.current?.(p), []);
+  const onGesture = useCallback(() => {
+    lastGesture.current = Date.now();
+    setFollow(false);
+    setTurned(true);
+  }, []);
+  // Kept as one value between renders so the map does not redraw its markers every update.
+  const transitionMarkers = useMemo(() => {
     if (!route || !shownLeg) return [];
     const out: {
       key: string;
@@ -1928,7 +1984,8 @@ function Experience({
         icon: 'stairs',
       });
     return out;
-  })();
+    // floorLabel only reads pkg.
+  }, [route, shownLeg, shownLegIndex, pkg]);
   return (
     <View style={{ flex: 1, backgroundColor: map.land, overflow: 'hidden' }}>
       <VenueMap3D
@@ -1962,38 +2019,16 @@ function Experience({
         follow={(navigating || live.running) && follow}
         onSelect={select}
         onCenterChange={pick?.stage === 'where' ? setMapCenter : undefined}
-        onMapTap={
-          pick
-            ? pickTap
-            : mode.kind === 'navigate' &&
-                guidance === 'live' &&
-                livePhase === 'tracking'
-              ? (p) => {
-                  const apply = () => {
-                    live.correct(p);
-                    setFollow(true);
-                  };
-                  if (Platform.OS === 'web') {
-                    if (globalThis.confirm?.('Set your position here?'))
-                      apply();
-                  } else
-                    Alert.alert(
-                      'Set your position here?',
-                      'Use this when the dot is clearly in the wrong place.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Set position', onPress: apply },
-                      ],
-                    );
-                }
-              : undefined
-        }
-        onGesture={() => {
-          lastGesture.current = Date.now();
-          setFollow(false);
-          setTurned(true);
-        }}
+        onMapTap={mapTapNow ? onMapTap : undefined}
+        onGesture={onGesture}
       />
+      {prefs.smoothnessMeter && (
+        <SmoothnessMeter
+          venueId={venueId}
+          positioning={live.workTiming}
+          top={insets.top + 2}
+        />
+      )}
       {pick?.stage === 'where' && (
         // The pin stays still; the map moves under it. Its tip is the chosen spot.
         <View
@@ -2995,6 +3030,73 @@ function Experience({
     </View>
   );
 }
+
+/** While browsing, the screen follows the dot only once it has moved this far (m). */
+const BROWSE_MOVE_METRES = 0.3;
+
+/** Rows below the first screenful appear without an entrance animation: nobody sees it there. */
+const ANIMATED_ROWS = 12;
+
+const PlaceRow = memo(function PlaceRow({
+  place: p,
+  index: i,
+  multiFloor,
+  hours,
+  distance,
+  onSelect,
+}: {
+  place: Place;
+  index: number;
+  multiFloor: boolean;
+  hours: string | undefined;
+  distance: number | undefined;
+  onSelect: (placeId: string) => void;
+}) {
+  const { c } = useTheme();
+  return (
+    <Animated.View
+      entering={
+        i < ANIMATED_ROWS
+          ? FadeInDown.delay(Math.min(i, 8) * 35).duration(320)
+          : undefined
+      }
+    >
+      <Tap
+        onPress={() => onSelect(p.id)}
+        scaleTo={0.985}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: 14,
+          paddingHorizontal: 20,
+          paddingVertical: 11,
+        }}
+      >
+        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
+        <View style={{ flex: 1 }}>
+          <T v="callout" weight="600" lines={1}>
+            {p.name}
+          </T>
+          <T v="caption" color={c.textMuted} lines={1}>
+            {[p.categoryLabel, multiFloor ? p.floorLabel : null, hours]
+              .filter(Boolean)
+              .join(' · ')}
+          </T>
+        </View>
+        {distance !== undefined && (
+          <View style={{ alignItems: 'flex-end' }}>
+            <T v="caption" weight="600">
+              {formatDuration(distance / WALK_SPEED)}
+            </T>
+            <T v="caption" color={c.textSubtle}>
+              {formatDistance(distance)}
+            </T>
+          </View>
+        )}
+      </Tap>
+    </Animated.View>
+  );
+});
 
 /** Compact floor button text: "G", "L1", "B1"… */
 function shortFloor(label: string, level: number) {
