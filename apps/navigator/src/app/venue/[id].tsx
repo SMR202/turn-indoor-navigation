@@ -1,5 +1,13 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -3023,7 +3031,6 @@ function Experience({
   );
 }
 
-/** Compact floor button text: "G", "L1", "B1"… */
 /** While browsing, the screen follows the dot only once it has moved this far (m). */
 const BROWSE_MOVE_METRES = 0.3;
 
@@ -3091,6 +3098,7 @@ const PlaceRow = memo(function PlaceRow({
   );
 });
 
+/** Compact floor button text: "G", "L1", "B1"… */
 function shortFloor(label: string, level: number) {
   if (/ground/i.test(label) || level === 0) return 'G';
   const n = /(-?\d+)/.exec(label)?.[1];
