@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { toString as qrSvg } from 'qrcode';
 import { api, ApiError, serverInfo, useApi, type Version } from '../api';
 import { canPublish, useSession } from '../session';
-import { fmt, Icon, useToast } from '../ui';
+import { Field, fmt, Icon, useToast } from '../ui';
 import type { VenueCtx } from './Venue';
 
 /**
@@ -79,7 +79,7 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
               </h2>
               <p className="subtle" style={{ marginTop: 2 }}>
                 {draft
-                  ? `${draft.rooms} rooms · ${draft.places} places · saved ${fmt.ago(draft.created_at)}`
+                  ? `${draft.rooms} rooms, ${draft.places} places, saved ${fmt.ago(draft.created_at)}`
                   : venue.status === 'live'
                     ? `v${venue.publishedVersion} published ${fmt.date(venue.publishedAt)}. Place edits since then publish as a new version.`
                     : 'Import a floor plan to create the first draft.'}
@@ -105,16 +105,15 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
               ))}
             </div>
           )}
-          <div className="field">
-            <label>Release notes</label>
+          <Field label="Release notes">
             <textarea
               className="textarea"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="What changed — for your team's history"
+              placeholder="What changed, for your team's history"
               maxLength={400}
             />
-          </div>
+          </Field>
           <div className="row" style={{ marginTop: 14 }}>
             <button
               className="btn primary lg"
@@ -148,7 +147,7 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
                   className={`badge ${v.status === 'published' ? 'live' : v.status === 'draft' ? 'draft' : ''}`}
                   style={{ minWidth: 74, justifyContent: 'center' }}
                 >
-                  v{v.number} · {v.status}
+                  Version {v.number}, {v.status}
                 </span>
                 <div className="grow">
                   <div style={{ fontWeight: 500 }}>
@@ -158,7 +157,7 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
                         : 'No notes')}
                   </div>
                   <div className="subtle" style={{ fontSize: 12.5 }}>
-                    {v.rooms} rooms · {v.places} places ·{' '}
+                    {v.rooms} rooms, {v.places} places,{' '}
                     {v.published_at
                       ? `published ${fmt.time(v.published_at)}`
                       : `saved ${fmt.time(v.created_at)}`}
@@ -204,7 +203,7 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
                 <div>
                   <div style={{ fontWeight: 600 }}>{a.label}</div>
                   <div className="subtle" style={{ fontSize: 12 }}>
-                    Entry marker · put it up exactly here
+                    Entry marker: put it up exactly here
                   </div>
                   <div
                     className="subtle mono"

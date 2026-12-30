@@ -1,27 +1,29 @@
 /**
  * TURN design tokens (Plan 003 F1). One source for the app (React Native) and the web console.
- * Minimal and mature: warm neutrals, one accent, status colours only for state.
+ * Quiet and cool, like the drawing a building is planned on: ink, paper-white, one blue that always
+ * means "you and your way", and status colours only for state. Every text colour here reads at 4.5:1
+ * or better on every surface it is used on (tokens.test.ts).
  */
 
 export const palette = {
   ink: '#0B1220',
   ink800: '#1C2433',
   ink600: '#3A4456',
-  ink400: '#7A8394',
+  ink400: '#626C7E',
   ink300: '#A3AAB6',
-  line: '#E5E1DA',
-  lineStrong: '#D3CDC3',
-  paper: '#F6F4F0',
+  line: '#DFE3EA',
+  lineStrong: '#C3CAD5',
+  paper: '#F4F5F8',
   surface: '#FFFFFF',
-  sunken: '#EFECE6',
+  sunken: '#EDEFF3',
   accent: '#2F5AF2',
   accentPressed: '#2447CC',
   accentSoft: '#E8EDFE',
-  success: '#1F8A5B',
+  success: '#187349',
   successSoft: '#E3F2EA',
-  warning: '#B7791F',
+  warning: '#8A5A10',
   warningSoft: '#FBF0DC',
-  danger: '#C2412D',
+  danger: '#B63825',
   dangerSoft: '#FAE6E2',
 } as const;
 
@@ -39,6 +41,8 @@ export type ThemeColors = {
   accentPressed: string;
   accentSoft: string;
   onAccent: string;
+  /** The accent for words and icons: readable on every surface of the theme. */
+  accentText: string;
   success: string;
   successSoft: string;
   warning: string;
@@ -62,6 +66,7 @@ export const lightColors: ThemeColors = {
   accentPressed: palette.accentPressed,
   accentSoft: palette.accentSoft,
   onAccent: '#FFFFFF',
+  accentText: palette.accent,
   success: palette.success,
   successSoft: palette.successSoft,
   warning: palette.warning,
@@ -78,18 +83,19 @@ export const darkColors: ThemeColors = {
   sunken: '#0F141D',
   text: '#F2F1EE',
   textMuted: '#B9BFCA',
-  textSubtle: '#808898',
+  textSubtle: '#98A1B2',
   line: '#262E3C',
   lineStrong: '#343D4D',
   accent: '#4064F0',
   accentPressed: '#3554D6',
   accentSoft: '#1D2846',
   onAccent: '#FFFFFF',
+  accentText: '#8CA2FF',
   success: '#3FB27F',
   successSoft: '#13291F',
   warning: '#D9A441',
   warningSoft: '#2E2414',
-  danger: '#E2664F',
+  danger: '#F0846F',
   dangerSoft: '#311A16',
   scrim: 'rgba(0,0,0,0.55)',
 };
@@ -154,7 +160,7 @@ export const lightMap: MapPalette = {
   door: '#FFFFFF',
   label: '#2B3445',
   labelHalo: '#FFFFFF',
-  labelMuted: '#8A919E',
+  labelMuted: '#5F687A',
   route: palette.accent,
   routeCasing: '#FFFFFF',
   routeWalked: '#B4C0EC',
@@ -183,7 +189,7 @@ export const darkMap: MapPalette = {
   door: '#2A3344',
   label: '#DDE1E8',
   labelHalo: '#0E131C',
-  labelMuted: '#8F97A6',
+  labelMuted: '#98A1B2',
   route: '#5B7DFF',
   routeCasing: '#0B0F17',
   routeWalked: '#3A4A80',
@@ -255,9 +261,16 @@ export const motion = {
     accelerate: [0.3, 0, 1, 1] as const,
   },
   spring: {
-    sheet: { damping: 22, stiffness: 220, mass: 0.9 },
+    /** Settles without a bounce in about a third of a second; a flick may just pass its stop. */
+    sheet: { damping: 34, stiffness: 320, mass: 1 },
+    /** The old flat map's camera. */
     camera: { damping: 26, stiffness: 140, mass: 1 },
-    pop: { damping: 14, stiffness: 260, mass: 0.7 },
+    /** Panels and controls that ride along. */
+    panel: { damping: 36, stiffness: 324, mass: 1 },
+    /** Presses: quick down, quick back. */
+    pop: { damping: 26, stiffness: 420, mass: 0.7 },
+    /** The one celebration (arrival) may overshoot. */
+    cheer: { damping: 13, stiffness: 240, mass: 0.8 },
   },
   /** Blue-dot halo breathing period in ms. */
   pulseMs: 2200,

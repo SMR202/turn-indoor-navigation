@@ -253,7 +253,7 @@ export function MapEditor({
                 <b>{place.name}</b>
                 <div className="subtle">
                   {place.categoryLabel}
-                  {customs.has(place.id) ? ' · added in Studio' : ''}
+                  {customs.has(place.id) ? ', added in Studio' : ''}
                 </div>
               </div>
             </div>

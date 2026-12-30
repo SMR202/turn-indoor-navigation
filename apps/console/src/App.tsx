@@ -87,6 +87,24 @@ function Shell() {
   const venues = useApi<VenueSummary[]>('/venues');
   const main = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
+  const place =
+    route.name === 'venue'
+      ? [
+          venueTabs.find((t) => t.tab === route.tab)?.label,
+          venues.data?.find((v) => v.id === route.id)?.name,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : {
+          home: 'Venues',
+          team: 'Team',
+          ops: 'Pipeline',
+          orgs: 'Organisations',
+          invite: 'Invitation',
+        }[route.name];
+  useEffect(() => {
+    document.title = `${place} | TURN Studio`;
+  }, [place]);
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
   }, [route.name, route.name === 'venue' ? route.id : '']);
@@ -96,12 +114,22 @@ function Shell() {
   return (
     <div className="app">
       <aside className="sidebar">
+        <a
+          className="skip"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault();
+            main.current?.focus();
+          }}
+        >
+          Skip to content
+        </a>
         <div className="brand">
           <Mark size={28} />
           <b>TURN</b>
           <span>{staff ? 'Ops' : 'Studio'}</span>
         </div>
-        <nav className="nav">
+        <nav className="nav" aria-label="Studio">
           <div className="eyebrow nav-group">Studio</div>
           <a href={href.home} className={route.name === 'home' ? 'active' : ''}>
             <Icon name="building" size={17} /> Venues
@@ -112,11 +140,7 @@ function Shell() {
               <a
                 href={href.venue(v.id)}
                 className={
-                  route.name === 'venue' &&
-                  route.id === v.id &&
-                  route.tab === 'overview'
-                    ? 'active'
-                    : ''
+                  route.name === 'venue' && route.id === v.id ? 'active' : ''
                 }
                 style={{ paddingLeft: 18 }}
               >
@@ -143,19 +167,6 @@ function Shell() {
                   {v.name}
                 </span>
               </a>
-              {route.name === 'venue' && route.id === v.id && (
-                <div className="nav-venue">
-                  {venueTabs.slice(1).map((t) => (
-                    <a
-                      key={t.tab}
-                      href={href.venue(v.id, t.tab)}
-                      className={route.tab === t.tab ? 'active' : ''}
-                    >
-                      <Icon name={t.icon} size={15} /> {t.label}
-                    </a>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
           <a href={href.team} className={route.name === 'team' ? 'active' : ''}>
@@ -200,13 +211,14 @@ function Shell() {
             <div className="subtle" style={{ fontSize: 12 }}>
               {session.user.role === 'staff'
                 ? 'TURN staff'
-                : `${session.orgs[0]?.name ?? ''} · ${session.user.role}`}
+                : `${session.orgs[0]?.name ?? ''}, ${session.user.role}`}
             </div>
           </div>
           <button
             className="btn ghost sm"
             onClick={session.signOut}
             title="Sign out"
+            aria-label="Sign out"
           >
             <Icon name="back" size={15} />
           </button>
@@ -214,6 +226,8 @@ function Shell() {
       </aside>
       <main
         className="main"
+        id="main"
+        tabIndex={-1}
         ref={main}
         onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 4)}
       >

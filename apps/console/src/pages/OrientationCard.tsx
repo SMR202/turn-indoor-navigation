@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Georeference } from '@turn/map-scene';
 import { api, ApiError } from '../api';
 import { GeoreferenceEditor } from '../map/GeoreferenceEditor';
-import { useToast } from '../ui';
+import { Field, useToast } from '../ui';
 import type { VenueCtx } from './Venue';
 
 /**
@@ -69,14 +69,13 @@ export function OrientationCard({ venue, scene, reload }: VenueCtx) {
         </div>
         <span className={`badge ${saved ? 'accent' : ''}`}>
           {saved
-            ? `Saved · ${Math.round(saved.bearingDeg)}° · ${saved.source}`
+            ? `Saved, ${Math.round(saved.bearingDeg)}°, ${saved.source}`
             : 'Not set'}
         </span>
       </div>
       <GeoreferenceEditor scene={scene} initial={saved} onChange={setDraft} />
       <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-        <div className="field" style={{ width: 220 }}>
-          <label>Magnetic declination (°, east +)</label>
+        <Field label="Magnetic declination (°, east +)" style={{ width: 220 }}>
           <input
             className="input mono"
             inputMode="decimal"
@@ -84,10 +83,10 @@ export function OrientationCard({ venue, scene, reload }: VenueCtx) {
             value={declination}
             onChange={(e) => setDeclination(e.target.value)}
           />
-        </div>
+        </Field>
         <span className="subtle mono" style={{ fontSize: 12.5 }}>
           {draft
-            ? `${draft.lat.toFixed(6)}, ${draft.lon.toFixed(6)} · ${draft.bearingDeg.toFixed(1)}°`
+            ? `${draft.lat.toFixed(6)}, ${draft.lon.toFixed(6)}, ${draft.bearingDeg.toFixed(1)}°`
             : ''}
         </span>
         <div className="row" style={{ gap: 8, marginLeft: 'auto' }}>

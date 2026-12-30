@@ -85,9 +85,9 @@ export function WalkLogsRows() {
           opacity: sending || count === 0 ? 0.5 : 1,
         }}
       >
-        <Icon name="share" size={20} color={c.accent} />
+        <Icon name="share" size={20} color={c.accentText} />
         <View style={{ flex: 1, gap: 2 }}>
-          <T v="callout" color={c.accent} weight="600">
+          <T v="callout" color={c.accentText} weight="600">
             {sending ? 'Sending…' : 'Send walk logs'}
           </T>
           {error || note ? (

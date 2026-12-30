@@ -41,20 +41,18 @@ export function PlacesTab(ctx: VenueCtx) {
       </div>
     );
   const views = (
-    <div className="segmented" role="tablist" aria-label="View">
+    <div className="segmented" role="group" aria-label="View">
       <button
         className={view === 'list' ? 'on' : ''}
+        aria-pressed={view === 'list'}
         onClick={() => setView('list')}
-        role="tab"
-        aria-selected={view === 'list'}
       >
         List
       </button>
       <button
         className={view === 'map' ? 'on' : ''}
+        aria-pressed={view === 'map'}
         onClick={() => setView('map')}
-        role="tab"
-        aria-selected={view === 'map'}
       >
         Map
       </button>
@@ -94,27 +92,31 @@ export function PlacesTab(ctx: VenueCtx) {
         <Icon name="info" size={16} /> Edits are saved straight away and reach
         visitors with the next publish.
       </div>
-      <div className="spread" style={{ marginBottom: 14 }}>
+      <div className="row wrap" style={{ marginBottom: 14 }}>
         {views}
-        <div className="row grow" style={{ maxWidth: 360 }}>
+        <div className="grow" style={{ flexBasis: 200, minWidth: 160 }}>
           <input
             className="input"
             placeholder="Search places"
+            aria-label="Search places"
+            type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <div className="segmented">
+        <div className="segmented wrap" role="group" aria-label="Category">
           <button
             className={cat === 'all' ? 'on' : ''}
+            aria-pressed={cat === 'all'}
             onClick={() => setCat('all')}
           >
-            All · {places.length}
+            All ({places.length})
           </button>
           {cats.map((c) => (
             <button
               key={c}
               className={cat === c ? 'on' : ''}
+              aria-pressed={cat === c}
               onClick={() => setCat(c)}
             >
               {placeCategories[c].label}
@@ -142,7 +144,7 @@ export function PlacesTab(ctx: VenueCtx) {
                   <td>
                     <div className="row">
                       <CatBadge category={p.category} size={28} />
-                      <b>{p.name}</b>
+                      <button className="row-link">{p.name}</button>
                     </div>
                   </td>
                   <td className="muted">{p.categoryLabel}</td>
@@ -169,7 +171,12 @@ export function PlacesTab(ctx: VenueCtx) {
                       style={{ justifyContent: 'flex-end', gap: 6 }}
                     >
                       {c.accessible && (
-                        <span className="badge accent" title="Step-free access">
+                        <span
+                          className="badge accent"
+                          role="img"
+                          aria-label="Step-free access"
+                          title="Step-free access"
+                        >
                           <Icon name="accessible" size={12} />
                         </span>
                       )}

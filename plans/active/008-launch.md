@@ -10,6 +10,7 @@ DECISION: launch in two steps. **Launch 1** needs no beacons: maps, search, rout
 - [x] Password sign-in, invitations, limits, backups, retention, privacy page
 - [x] Server image; Studio, visitor web app and API on one address
 - [x] Studio imports a whole TURN-Mapper building; codes any phone camera opens
+- [x] Motion, zoom, sheet, accessibility and look of the visitor app and Studio ([ADR-0022](../../decisions/0022-one-motion-system.md)); still to be judged on real phones
 - [x] Store variant of the visitor app with its beacon module, and CI that builds it
 - [ ] Owner: hosting account and domain, then deploy ([deployment](../../docs/DEPLOYMENT.md))
 - [ ] Owner: Google Play and Apple developer accounts, final app id, 12 Android testers

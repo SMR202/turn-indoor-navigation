@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { api, ApiError, useApi, type Org, type OpsOverview } from '../api';
 import { go, href } from '../router';
-import { fmt, Icon, Modal, Stat, useToast } from '../ui';
+import { Field, fmt, Icon, Modal, Stat, useToast } from '../ui';
 
 const lanes = [
   { stage: 'created', title: 'Created', hint: 'Waiting for a floor plan' },
@@ -29,19 +29,14 @@ export function OpsPage() {
         </div>
       </div>
       <div className="grid g4" style={{ marginBottom: 20 }}>
-        <Stat label="Organisations" value={d?.orgs ?? '—'} icon="users" />
-        <Stat label="Venues" value={d?.venues ?? '—'} icon="building" />
+        <Stat label="Organisations" value={d?.orgs ?? '—'} />
+        <Stat label="Venues" value={d?.venues ?? '—'} />
         <Stat
           label="Live"
           value={d?.live ?? '—'}
           delta={d ? `${d.venues - d.live} in onboarding` : undefined}
-          icon="check"
         />
-        <Stat
-          label="Visitors · 7 days"
-          value={d ? fmt.n(d.sessions7d) : '—'}
-          icon="walk"
-        />
+        <Stat label="Visitors, 7 days" value={d ? fmt.n(d.sessions7d) : '—'} />
       </div>
       <div className="kanban">
         {lanes.map((l) => {
@@ -52,16 +47,15 @@ export function OpsPage() {
                 <span>{l.title}</span>
                 <span className="subtle">{items.length}</span>
               </div>
-              {items.map((v, i) => (
+              {items.map((v) => (
                 <div
                   className="card"
                   key={v.id}
                   onClick={() => go(href.venue(v.id))}
-                  style={{
-                    animation: `rise 300ms var(--ease) ${i * 50}ms both`,
-                  }}
                 >
-                  <div style={{ fontWeight: 600 }}>{v.name}</div>
+                  <a className="row-link" href={href.venue(v.id)}>
+                    {v.name}
+                  </a>
                   <div className="subtle" style={{ fontSize: 12.5 }}>
                     {v.orgName}
                   </div>
@@ -82,7 +76,7 @@ export function OpsPage() {
                   </div>
                   {v.quality && (
                     <div className="badge live" style={{ marginTop: 10 }}>
-                      {v.quality.medianErrorM ?? '—'} m median ·{' '}
+                      {v.quality.medianErrorM ?? '—'} m median,{' '}
                       {v.quality.walks} walks
                     </div>
                   )}
@@ -154,7 +148,7 @@ function EvalModal({
   };
   return (
     <Modal
-      title={`Accuracy · ${venue.name}`}
+      title={`Accuracy of ${venue.name}`}
       onClose={onClose}
       footer={
         <>
@@ -176,8 +170,7 @@ function EvalModal({
         analyze:ble). Simulations never count as venue accuracy.
       </div>
       <div className="grid g3" style={{ gap: 12 }}>
-        <div className="field">
-          <label>Walks</label>
+        <Field label="Walks">
           <input
             className="input"
             type="number"
@@ -185,9 +178,8 @@ function EvalModal({
             value={walks}
             onChange={(e) => setWalks(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Median error (m)</label>
+        </Field>
+        <Field label="Median error (m)">
           <input
             className="input"
             type="number"
@@ -195,9 +187,8 @@ function EvalModal({
             value={median}
             onChange={(e) => setMedian(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Standing drift (m)</label>
+        </Field>
+        <Field label="Standing drift (m)">
           <input
             className="input"
             type="number"
@@ -205,17 +196,16 @@ function EvalModal({
             value={drift}
             onChange={(e) => setDrift(e.target.value)}
           />
-        </div>
+        </Field>
       </div>
-      <div className="field">
-        <label>Note</label>
+      <Field label="Note">
         <input
           className="input"
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder="Phones, beacons, conditions"
         />
-      </div>
+      </Field>
     </Modal>
   );
 }
@@ -301,17 +291,15 @@ export function OrgsPage() {
             </>
           }
         >
-          <div className="field">
-            <label>Name</label>
+          <Field label="Name">
             <input
               className="input"
               autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-          </div>
-          <div className="field">
-            <label>Plan</label>
+          </Field>
+          <Field label="Plan">
             <select
               className="select"
               value={plan}
@@ -321,7 +309,7 @@ export function OrgsPage() {
               <option value="standard">Standard</option>
               <option value="enterprise">Enterprise</option>
             </select>
-          </div>
+          </Field>
           {error && <div className="banner">{error}</div>}
         </Modal>
       )}

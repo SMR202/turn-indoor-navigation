@@ -128,7 +128,7 @@ export function VenuePage({
             )}
           </div>
           <p className="muted">
-            {v.orgName} · {v.address || 'No address yet'} · updated{' '}
+            {v.orgName}, {v.address || 'No address yet'}, updated{' '}
             {fmt.ago(v.updatedAt)}
           </p>
         </div>
@@ -148,17 +148,18 @@ export function VenuePage({
           </a>
         </div>
       </div>
-      <div className="tabs">
+      <nav className="tabs" aria-label={v.name}>
         {tabs.map((t) => (
           <a
             key={t.tab}
             href={href.venue(v.id, t.tab)}
             className={tab === t.tab ? 'active' : ''}
+            aria-current={tab === t.tab ? 'page' : undefined}
           >
             {t.label}
           </a>
         ))}
-      </div>
+      </nav>
       {tab === 'overview' && <OverviewTab {...ctx} />}
       {tab === 'map' && <MapTab {...ctx} />}
       {tab === 'places' && <PlacesTab {...ctx} />}
@@ -211,7 +212,7 @@ function OverviewTab({ venue, pkg, scene, floorId, floorPicker }: VenueCtx) {
     {
       done: Boolean(pkg?.package.anchors.length),
       title: 'Add entry QR markers',
-      detail: `${pkg?.package.anchors.length ?? 0} markers — visitors start exactly where they scan`,
+      detail: `${pkg?.package.anchors.length ?? 0} markers. Visitors start exactly where they scan`,
       to: 'map' as const,
     },
     {
@@ -356,7 +357,7 @@ function OverviewTab({ venue, pkg, scene, floorId, floorPicker }: VenueCtx) {
             {venue.visibility === 'private-lan'
               ? 'this local network'
               : 'the network'}{' '}
-            — no download needed.
+            with no download.
           </p>
           <div
             className="row"
@@ -370,7 +371,7 @@ function OverviewTab({ venue, pkg, scene, floorId, floorPicker }: VenueCtx) {
               <span className="subtle" style={{ fontSize: 12 }}>
                 {venue.status === 'live'
                   ? 'Live version'
-                  : 'Publish first — the link shows the live version only.'}
+                  : 'Publish first: the link shows the live version only.'}
               </span>
             </div>
           </div>

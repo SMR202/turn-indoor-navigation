@@ -14,6 +14,20 @@ Fixed: the visitor app did not bundle after the smoothness work; waiting at the 
 
 Validation: unit and API tests; in a headless browser against the production server build: invitation, password, new organisation and venue, building import, publish, setup code, then a visitor opening a printed link, choosing a place and starting guidance. Not validated: hosting, any physical phone, any building. Accuracy is still unmeasured.
 
+### Motion and accessibility pass (2026-12-30)
+
+IMPLEMENTED ([ADR-0022](../decisions/0022-one-motion-system.md)): one spring system for the dot, camera, rooms and sheet; following survives zooming; long buildings shown upright; opening status; zoom buttons; colours that reach 4.5:1 for text in both themes; screen reader labels, announcements, headings and keyboard use in the visitor app; labelled fields, dialogs that keep the keyboard focus, and a small-window layout in Studio.
+
+EXPERIMENT RESULT (one run each, headless browser with software rendering at 25 to 30 frames a second, demo venue, preview walk; `node scripts/motion-check.cjs <url>`):
+
+| Measure                                             | Before | After |
+| --------------------------------------------------- | ------ | ----- |
+| Unevenness of the dot's speed (deviation over mean) | 0.43   | 0.12  |
+| Largest jump of the view when the camera takes over | 29.3 m | 2.3 m |
+| Still following after zooming                       | no     | yes   |
+
+An axe-core scan (WCAG 2.2 A and AA rules plus best practices) of four visitor screens and thirteen Studio pages, light and dark, reports nothing except the experimental "label contains the visible text" rule on rows whose times are spoken in words. Automatic scans find only part of the problems: nobody has used either with VoiceOver or TalkBack yet. No phone has run this, so no claim about smoothness on phones or against other map apps can be made.
+
 Next action: the owner's items in Plan 008 (hosting, store accounts, testers, map permission).
 
 ## Product excellence — 2026-11-14 (Plan 005)

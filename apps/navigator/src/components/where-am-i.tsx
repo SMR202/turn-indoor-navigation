@@ -151,7 +151,7 @@ export function WhereAmISheet({
               <Icon
                 name="door"
                 size={18}
-                color={!all && i === 0 ? c.accent : c.textMuted}
+                color={!all && i === 0 ? c.accentText : c.textMuted}
               />
               <T v="callout" weight="600" style={{ flex: 1 }} lines={1}>
                 {r.name}
@@ -258,9 +258,9 @@ export function RoughLocationChip({
         <T v="caption" weight="600" lines={1}>
           {snap.lost
             ? 'Not sure where you are'
-            : `Location rough · ±${Math.round(snap.sigma)} m`}
+            : `Location rough, within ${Math.round(snap.sigma)} m`}
         </T>
-        <T v="caption" weight="700" color={c.accent}>
+        <T v="caption" weight="700" color={c.accentText}>
           Fix
         </T>
       </Tap>
@@ -315,7 +315,7 @@ export function ConfirmLocationToast({
         style={{ flex: 1 }}
         lines={2}
       >
-        {label} · Is this right?
+        {label}. Is this right?
       </T>
       <Tap
         onPress={onNo}

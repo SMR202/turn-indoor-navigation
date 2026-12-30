@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, ApiError, useApi } from '../api';
 import { href } from '../router';
 import { isStaff, useSession } from '../session';
-import { fmt, Icon, Modal, useToast } from '../ui';
+import { Field, fmt, Icon, Modal, useToast } from '../ui';
 
 type Member = {
   id: string;
@@ -65,6 +65,7 @@ export function TeamPage() {
           {staff && (
             <select
               className="select"
+              aria-label="Organisation"
               style={{ width: 240 }}
               value={orgId}
               onChange={(e) => setOrgId(e.target.value)}
@@ -91,7 +92,9 @@ export function TeamPage() {
               <th>Email</th>
               <th>Role</th>
               <th>Since</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -249,41 +252,40 @@ function AddPerson({
         </>
       }
     >
-      <div className="field">
-        <label>Name</label>
+      <Field label="Name">
         <input
           className="input"
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-      </div>
-      <div className="field">
-        <label>Work email</label>
+      </Field>
+      <Field label="Work email">
         <input
           className="input"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
-      </div>
-      <div className="field">
-        <label>Role</label>
+      </Field>
+      <Field label="Role">
         <div className="segmented">
           <button
             className={role === 'editor' ? 'on' : ''}
+            aria-pressed={role === 'editor'}
             onClick={() => setRole('editor')}
           >
-            Editor — prepares changes
+            Editor: prepares changes
           </button>
           <button
             className={role === 'owner' ? 'on' : ''}
+            aria-pressed={role === 'owner'}
             onClick={() => setRole('owner')}
           >
-            Owner — publishes and manages people
+            Owner: publishes and manages people
           </button>
         </div>
-      </div>
+      </Field>
       {error && <div className="banner">{error}</div>}
     </Modal>
   );

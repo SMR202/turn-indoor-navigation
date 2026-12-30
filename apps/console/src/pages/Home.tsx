@@ -9,7 +9,16 @@ import {
 import { Thumb } from '../map/Thumb';
 import { go, href } from '../router';
 import { isStaff, useSession } from '../session';
-import { Empty, fmt, Icon, Modal, Stat, StatusBadge, useToast } from '../ui';
+import {
+  Field,
+  Empty,
+  fmt,
+  Icon,
+  Modal,
+  Stat,
+  StatusBadge,
+  useToast,
+} from '../ui';
 
 export function HomePage({
   venues,
@@ -23,14 +32,11 @@ export function HomePage({
   const live = venues?.filter((v) => v.status === 'live').length ?? 0;
   const sessions = venues?.reduce((n, v) => n + v.sessions7d, 0) ?? 0;
   const places = venues?.reduce((n, v) => n + v.places, 0) ?? 0;
-  const first = user.name.split(' ')[0];
   return (
     <div className="page">
       <div className="page-head">
         <div>
-          <h1>
-            {greeting()}, {first}
-          </h1>
+          <h1>Venues</h1>
           <p className="muted">
             {isStaff(user)
               ? 'Every venue across TURN customers.'
@@ -48,25 +54,21 @@ export function HomePage({
           label="Venues"
           value={venues?.length ?? '—'}
           delta={`${live} live`}
-          icon="building"
         />
         <Stat
-          label="Visitors · 7 days"
+          label="Visitors, 7 days"
           value={fmt.n(sessions)}
           delta="App sessions (anonymous)"
-          icon="walk"
         />
         <Stat
           label="Destinations"
           value={places}
           delta="Across published maps"
-          icon="pin"
         />
         <Stat
           label="Beacons planned"
           value={venues?.reduce((n, v) => n + v.beacons, 0) ?? 0}
           delta="Saved layouts"
-          icon="beacon"
         />
       </div>
       {venues && venues.length === 0 && (
@@ -97,11 +99,6 @@ export function HomePage({
       )}
     </div>
   );
-}
-
-function greeting() {
-  const h = new Date().getHours();
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 function VenueCard({ venue, delay }: { venue: VenueSummary; delay: number }) {
@@ -140,7 +137,7 @@ function VenueCard({ venue, delay }: { venue: VenueSummary; delay: number }) {
       </div>
       <div className="body">
         <div className="spread">
-          <h3
+          <h2
             style={{
               overflow: 'hidden',
               textOverflow: 'ellipsis',
@@ -148,11 +145,11 @@ function VenueCard({ venue, delay }: { venue: VenueSummary; delay: number }) {
             }}
           >
             {venue.name}
-          </h3>
+          </h2>
           <Icon name="forward" size={16} color="var(--c-text-subtle)" />
         </div>
         <div className="subtle" style={{ marginTop: 2, fontSize: 13 }}>
-          {venue.orgName} · {venue.address || 'No address'}
+          {venue.orgName}, {venue.address || 'No address'}
         </div>
         <div className="row" style={{ marginTop: 14, gap: 16, fontSize: 13 }}>
           <span className="row" style={{ gap: 6 }}>
@@ -219,8 +216,7 @@ function NewVenue({
         </>
       }
     >
-      <div className="field">
-        <label>Name</label>
+      <Field label="Name">
         <input
           className="input"
           autoFocus
@@ -228,19 +224,17 @@ function NewVenue({
           onChange={(e) => setName(e.target.value)}
           placeholder="e.g. Harbour Mall"
         />
-      </div>
-      <div className="field">
-        <label>Address</label>
+      </Field>
+      <Field label="Address">
         <input
           className="input"
           value={address}
           onChange={(e) => setAddress(e.target.value)}
           placeholder="Street, city"
         />
-      </div>
+      </Field>
       {isStaff(user) && (
-        <div className="field">
-          <label>Organisation</label>
+        <Field label="Organisation">
           <select
             className="select"
             value={orgId}
@@ -252,7 +246,7 @@ function NewVenue({
               </option>
             ))}
           </select>
-        </div>
+        </Field>
       )}
       {error && <div className="banner">{error}</div>}
     </Modal>

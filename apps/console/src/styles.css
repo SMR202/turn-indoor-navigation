@@ -27,7 +27,7 @@ textarea {
   color: inherit;
 }
 a {
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   text-decoration: none;
 }
 h1,
@@ -83,11 +83,56 @@ p {
   gap: 12px;
 }
 .eyebrow {
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--c-text-subtle);
+}
+
+.wrap {
+  flex-wrap: wrap;
+}
+/* One focus ring everywhere, for people moving by keyboard. */
+:focus-visible {
+  outline: 2px solid var(--c-accent-text);
+  outline-offset: 2px;
+}
+.main:focus,
+.modal:focus,
+.drawer:focus {
+  outline: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 80;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--c-text);
+  color: var(--c-background);
+  font-weight: 600;
+  transform: translateY(-200%);
+}
+.skip:focus {
+  transform: none;
+}
+/* The name in a clickable row or card is the real control: it takes the keyboard focus. */
+.row-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
 
 /* ---------- Layout ---------- */
@@ -144,22 +189,13 @@ p {
 }
 .nav a.active {
   background: var(--c-accent-soft);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
   font-weight: 600;
 }
 .nav a .count {
   margin-left: auto;
   font-size: 12px;
   color: var(--c-text-subtle);
-}
-.nav-venue {
-  margin: 2px 0 2px 18px;
-  border-left: 1px solid var(--c-line);
-  padding-left: 8px;
-}
-.nav-venue a {
-  padding: 6px 10px;
-  font-size: 13.5px;
 }
 .user-card {
   margin-top: auto;
@@ -223,7 +259,6 @@ p {
   padding: 8px 32px 64px;
   max-width: 1240px;
   margin: 0 auto;
-  animation: rise var(--dur-slow) var(--ease) both;
 }
 .page-head {
   display: flex;
@@ -369,7 +404,6 @@ p {
   border: 1px solid var(--c-line-strong);
   background: var(--c-surface);
   padding: 0 12px;
-  outline: none;
   transition:
     border-color var(--dur-fast),
     box-shadow var(--dur-fast);
@@ -391,7 +425,8 @@ p {
   flex-direction: column;
   gap: 6px;
 }
-.field label {
+.field label,
+.field .label {
   font-weight: 600;
   font-size: 12.5px;
   color: var(--c-text-muted);
@@ -492,14 +527,11 @@ input[type='range'] {
 }
 .badge.accent {
   background: var(--c-accent-soft);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 .badge.ink {
   background: var(--c-text);
   color: var(--c-background);
-}
-.pulse .dot {
-  animation: pulse 2s infinite;
 }
 
 /* ---------- Tables / lists ---------- */
@@ -509,10 +541,8 @@ input[type='range'] {
 }
 .table th {
   text-align: left;
-  font-size: 11.5px;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--c-text-subtle);
   padding: 12px 16px;
   border-bottom: 1px solid var(--c-line);
@@ -825,7 +855,7 @@ input[type='range'] {
 }
 .banner.info {
   background: var(--c-accent-soft);
-  color: var(--c-accent);
+  color: var(--c-accent-text);
 }
 .empty {
   text-align: center;
@@ -840,7 +870,7 @@ input[type='range'] {
     var(--c-sunken)
   );
   background-size: 200% 100%;
-  animation: shimmer 1.4s infinite;
+  animation: shimmer 1.6s linear infinite;
   border-radius: 12px;
 }
 
@@ -910,7 +940,6 @@ input[type='range'] {
 }
 .account:hover {
   border-color: var(--c-accent);
-  transform: translateY(-1px);
 }
 
 /* ---------- Kanban ---------- */
@@ -942,8 +971,7 @@ input[type='range'] {
     box-shadow var(--dur-fast);
 }
 .lane .card:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-card);
+  border-color: var(--c-line-strong);
 }
 
 /* ---------- Charts ---------- */
@@ -1098,11 +1126,6 @@ input[type='range'] {
     background-position: -200% 0;
   }
 }
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
 @keyframes toast {
   0% {
     opacity: 0;
@@ -1119,15 +1142,59 @@ input[type='range'] {
 }
 @media (max-width: 980px) {
   .app {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Small windows and large zoom: the side bar becomes a row on top, nothing disappears. */
+  .app {
+    grid-template-rows: auto minmax(0, 1fr);
   }
   .sidebar {
+    flex-direction: row;
+    align-items: center;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--c-line);
+    overflow-x: auto;
+  }
+  .sidebar .nav {
+    display: flex;
+    gap: 4px;
+  }
+  .sidebar .nav a {
+    white-space: nowrap;
+  }
+  .sidebar .nav-group,
+  .sidebar .brand span,
+  .user-card .grow {
     display: none;
   }
+  .brand {
+    padding: 0 8px;
+  }
+  .user-card {
+    margin: 0 0 0 auto;
+    padding: 4px;
+    border: 0;
+  }
+  .page {
+    padding: 8px 16px 48px;
+  }
+  .topbar {
+    padding: 0 16px;
+  }
+  .page-head {
+    flex-wrap: wrap;
+  }
+  .tabs,
+  .card.flush {
+    overflow-x: auto;
+  }
   .split,
-  .g3,
+  .g3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .g4 {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .signin {
     grid-template-columns: 1fr;

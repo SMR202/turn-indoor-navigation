@@ -37,7 +37,7 @@ export default function Settings() {
       ].filter(Boolean)
     : [];
   return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
+    <View role="main" style={{ flex: 1, backgroundColor: c.background }}>
       <View
         style={{
           paddingTop: insets.top + 8,
@@ -142,7 +142,7 @@ export default function Settings() {
             title={
               deviceModel === 'unknown'
                 ? tierName
-                : `${deviceModel} · ${tierName}`
+                : `${deviceModel}, ${tierName}`
             }
             detail={
               capabilities
@@ -165,6 +165,14 @@ export default function Settings() {
                 />
               </View>
             ))}
+          <Divider inset={56} />
+          <Row
+            icon="plus"
+            title="Zoom buttons"
+            detail="Adds + and - to the map, so it can be zoomed with one tap. Always on with a screen reader."
+            value={prefs.zoomButtons}
+            onChange={(v) => setPrefs({ zoomButtons: v })}
+          />
           <Divider inset={56} />
           <Row
             icon="layers"
@@ -247,8 +255,8 @@ export default function Settings() {
                   alignItems: 'center',
                 }}
               >
-                <Icon name="info" size={20} color={c.accent} />
-                <T v="callout" color={c.accent} weight="600">
+                <Icon name="info" size={20} color={c.accentText} />
+                <T v="callout" color={c.accentText} weight="600">
                   Read the privacy notice
                 </T>
               </Tap>
@@ -271,8 +279,8 @@ export default function Settings() {
               alignItems: 'center',
             }}
           >
-            <Icon name="play" size={20} color={c.accent} />
-            <T v="callout" color={c.accent} weight="600">
+            <Icon name="play" size={20} color={c.accentText} />
+            <T v="callout" color={c.accentText} weight="600">
               Show the introduction again
             </T>
           </Tap>
@@ -287,9 +295,11 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: 8 }}>
       <T
-        v="micro"
-        color={c.textSubtle}
-        style={{ textTransform: 'uppercase', marginLeft: 4 }}
+        v="callout"
+        weight="600"
+        color={c.textMuted}
+        heading
+        style={{ marginLeft: 4 }}
       >
         {title}
       </T>
@@ -339,6 +349,8 @@ function Row({
         </T>
       </View>
       <Switch
+        accessibilityLabel={title}
+        accessibilityHint={detail}
         value={value}
         onValueChange={onChange}
         trackColor={{ true: c.accent, false: c.lineStrong }}

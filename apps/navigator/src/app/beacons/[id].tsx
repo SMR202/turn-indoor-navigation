@@ -51,7 +51,7 @@ export default function BeaconsScreen() {
       >
         {state.status === 'loading' ? (
           <>
-            <ActivityIndicator color={c.accent} />
+            <ActivityIndicator color={c.accentText} />
             <T v="caption" color={c.textMuted}>
               Opening beacon setup…
             </T>
@@ -646,7 +646,7 @@ function Section({
         </T>
         {action && (
           <Tap onPress={action.onPress}>
-            <T v="caption" weight="600" color={c.accent}>
+            <T v="caption" weight="600" color={c.accentText}>
               {action.label}
             </T>
           </Tap>
@@ -969,7 +969,7 @@ function Detail({
               </>
             ) : (
               <>
-                <T v="display" color={c.accent}>
+                <T v="display" color={c.accentText}>
                   {String(Math.ceil(calibration.left))}
                 </T>
                 <T v="callout" weight="600" center>
@@ -1006,7 +1006,7 @@ function Detail({
                     {rssi === null ? '' : '  dBm'}
                   </T>
                 </T>
-                <T v="callout" weight="600" color={c.accent}>
+                <T v="callout" weight="600" color={c.accentText}>
                   {words}
                 </T>
                 {rssi !== null && (

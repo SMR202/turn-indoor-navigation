@@ -4,7 +4,7 @@ import type { P } from '@turn/map-scene';
 import { api, ApiError, type ImportReport, type Validation } from '../api';
 import { MapCanvas } from '../map/MapCanvas';
 import { href } from '../router';
-import { CatBadge, Empty, Icon, useToast } from '../ui';
+import { Field, CatBadge, Empty, Icon, useToast } from '../ui';
 import { PlanEditor } from './PlanEditor';
 import type { VenueCtx } from './Venue';
 
@@ -72,8 +72,8 @@ export function MapTab({
         setReport(null);
         toast(
           validation.ok
-            ? `Building imported with ${geojson.floors.length} floors — ready to publish`
-            : 'Building imported as a draft — see the problems under Publish',
+            ? `Building imported with ${geojson.floors.length} floors, ready to publish`
+            : 'Building imported as a draft. See the problems under Publish',
         );
         reload();
         return;
@@ -100,8 +100,8 @@ export function MapTab({
       setReport(r);
       toast(
         r.validation.ok
-          ? 'Floor imported — ready to publish'
-          : 'Floor imported as a draft — fix the issues below',
+          ? 'Floor imported, ready to publish'
+          : 'Floor imported as a draft. Fix the issues below',
       );
       reload();
     } catch (e) {
@@ -257,7 +257,7 @@ export function MapTab({
                 <div className="grow">
                   <div style={{ fontWeight: 600 }}>{a.label}</div>
                   <div className="subtle mono">
-                    {a.id} · ({a.position.x.toFixed(1)},{' '}
+                    {a.id}, ({a.position.x.toFixed(1)},{' '}
                     {a.position.y.toFixed(1)}) m
                   </div>
                 </div>
@@ -332,8 +332,8 @@ export function MapTab({
               <div className="grow">
                 <h3>{room.name || 'Unnamed space'}</h3>
                 <div className="subtle">
-                  {room.kind} · {room.area.toFixed(1)} m²
-                  {place ? ` · ${placeCategories[place.category].label}` : ''}
+                  {room.kind}, {room.area.toFixed(1)} m²
+                  {place ? `, ${placeCategories[place.category].label}` : ''}
                 </div>
               </div>
             </div>
@@ -377,12 +377,11 @@ export function MapTab({
         <div className="card">
           <h2>Import floor plan</h2>
           <p className="subtle" style={{ marginTop: 4 }}>
-            Floor GeoJSON v1 (rooms, doors, optional walls and places) — the
+            Floor GeoJSON v1 (rooms, doors, optional walls and places), the
             output of the plan-to-polygon module. Walls and the walking graph
             are derived; the result is saved as a draft.
           </p>
-          <div className="field" style={{ marginTop: 14 }}>
-            <label>Import into</label>
+          <Field label="Import into" style={{ marginTop: 14 }}>
             <select
               className="select"
               value={target}
@@ -396,27 +395,25 @@ export function MapTab({
               ))}
               <option value="all">Replace the whole map</option>
             </select>
-          </div>
+          </Field>
           {(target === 'new' || target === 'all') && (
             <div className="grid g2" style={{ marginTop: 10, gap: 10 }}>
-              <div className="field">
-                <label>Floor label</label>
+              <Field label="Floor label">
                 <input
                   className="input"
                   value={floorLabel}
                   onChange={(e) => setFloorLabel(e.target.value)}
                 />
-              </div>
+              </Field>
               {target === 'new' && (
-                <div className="field">
-                  <label>Level</label>
+                <Field label="Level">
                   <input
                     className="input"
                     type="number"
                     value={level}
                     onChange={(e) => setLevel(Number(e.target.value) || 0)}
                   />
-                </div>
+                </Field>
               )}
             </div>
           )}
@@ -480,12 +477,12 @@ export function MapTab({
             <div className="col" style={{ marginTop: 14, gap: 4 }}>
               <div className="eyebrow">Import report</div>
               <div>
-                {report.report.rooms} rooms · {report.report.doors} doors ·{' '}
+                {report.report.rooms} rooms, {report.report.doors} doors,{' '}
                 {report.report.walls} walls
                 {report.report.wallsDerived ? ' (derived)' : ''}
               </div>
               <div>
-                {report.report.places} places · {report.report.nodes} nodes ·{' '}
+                {report.report.places} places, {report.report.nodes} nodes,{' '}
                 {report.report.edges} paths
               </div>
               {report.report.warnings.map((w) => (

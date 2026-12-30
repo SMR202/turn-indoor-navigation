@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api, useApi, type Analytics, type Offer } from '../api';
 import { href } from '../router';
-import { CatBadge, Drawer, Empty, Icon, useToast } from '../ui';
+import { Field, CatBadge, Drawer, Empty, Icon, useToast } from '../ui';
 import type { VenueCtx } from './Venue';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -109,7 +109,7 @@ export function OffersTab({ venue, scenes, floors, reload }: VenueCtx) {
                 <th>Offer</th>
                 <th>Place</th>
                 <th>Shows</th>
-                <th style={{ textAlign: 'right' }}>Shown · 30 days</th>
+                <th style={{ textAlign: 'right' }}>Shown, 30 days</th>
                 <th style={{ textAlign: 'right' }}>Opened</th>
                 <th style={{ textAlign: 'right' }}>Status</th>
               </tr>
@@ -121,11 +121,11 @@ export function OffersTab({ venue, scenes, floors, reload }: VenueCtx) {
                 return (
                   <tr
                     key={o.id}
+                    className="click"
                     onClick={() => setEditing(o)}
-                    style={{ cursor: 'pointer' }}
                   >
                     <td>
-                      <b>{o.title}</b>
+                      <button className="row-link">{o.title}</button>
                       {o.text && <div className="subtle">{o.text}</div>}
                     </td>
                     <td>
@@ -146,7 +146,7 @@ export function OffersTab({ venue, scenes, floors, reload }: VenueCtx) {
                     <td className="subtle">
                       Within {o.radiusMetres} m
                       {o.dwellSeconds ? ` after ${o.dwellSeconds} s` : ''}
-                      {o.hours ? ` · ${o.hours}` : ''}
+                      {o.hours ? `, ${o.hours}` : ''}
                     </td>
                     <td style={{ textAlign: 'right' }}>{n?.shown ?? 0}</td>
                     <td style={{ textAlign: 'right' }}>
@@ -154,7 +154,7 @@ export function OffersTab({ venue, scenes, floors, reload }: VenueCtx) {
                       {n?.shown ? (
                         <span className="subtle">
                           {' '}
-                          · {Math.round((100 * n.opened) / n.shown)}%
+                          ({Math.round((100 * n.opened) / n.shown)}%)
                         </span>
                       ) : null}
                     </td>
@@ -178,9 +178,7 @@ export function OffersTab({ venue, scenes, floors, reload }: VenueCtx) {
           places={places.map((p) => ({
             id: p.id,
             label:
-              floors.length > 1
-                ? `${p.name} · ${floorName(p.floorId)}`
-                : p.name,
+              floors.length > 1 ? `${p.name}, ${floorName(p.floorId)}` : p.name,
           }))}
           onClose={() => setEditing(null)}
           onSave={(o) => void save(o)}
@@ -248,8 +246,7 @@ function OfferEditor({
         </>
       }
     >
-      <div className="field">
-        <label>Title</label>
+      <Field label="Title">
         <input
           className="input"
           maxLength={60}
@@ -258,9 +255,8 @@ function OfferEditor({
           placeholder="Free pastry with any coffee"
           onChange={(e) => set({ title: e.target.value })}
         />
-      </div>
-      <div className="field">
-        <label>More detail (optional)</label>
+      </Field>
+      <Field label="More detail (optional)">
         <input
           className="input"
           maxLength={160}
@@ -268,9 +264,8 @@ function OfferEditor({
           placeholder="Today until 11:00"
           onChange={(e) => set({ text: e.target.value || undefined })}
         />
-      </div>
-      <div className="field">
-        <label>Place</label>
+      </Field>
+      <Field label="Place">
         <select
           className="select"
           value={d.placeId}
@@ -282,10 +277,9 @@ function OfferEditor({
             </option>
           ))}
         </select>
-      </div>
+      </Field>
       <div className="grid g2" style={{ gap: 12 }}>
-        <div className="field">
-          <label>Show within (metres)</label>
+        <Field label="Show within (metres)">
           <input
             className="input"
             type="number"
@@ -298,9 +292,8 @@ function OfferEditor({
               })
             }
           />
-        </div>
-        <div className="field">
-          <label>After staying (seconds)</label>
+        </Field>
+        <Field label="After staying (seconds)">
           <input
             className="input"
             type="number"
@@ -316,55 +309,50 @@ function OfferEditor({
               })
             }
           />
-        </div>
+        </Field>
       </div>
       <div className="subtle">
         A small distance (5–10 m) means “right at the door”. A stay of 30
         seconds or more reaches people who stop, not people walking past.
       </div>
       <div className="grid g2" style={{ gap: 12 }}>
-        <div className="field">
-          <label>Starts (optional)</label>
+        <Field label="Starts (optional)">
           <input
             className="input"
             type="datetime-local"
             value={toLocal(d.startsAt)}
             onChange={(e) => set({ startsAt: fromLocal(e.target.value) })}
           />
-        </div>
-        <div className="field">
-          <label>Ends (optional)</label>
+        </Field>
+        <Field label="Ends (optional)">
           <input
             className="input"
             type="datetime-local"
             value={toLocal(d.endsAt)}
             onChange={(e) => set({ endsAt: fromLocal(e.target.value) })}
           />
-        </div>
+        </Field>
       </div>
       {ends && <div className="banner">The offer ends before it starts.</div>}
       <div className="grid g2" style={{ gap: 12 }}>
-        <div className="field">
-          <label>From (time of day)</label>
+        <Field label="From (time of day)">
           <input
             className="input"
             type="time"
             value={from}
             onChange={(e) => setHours(e.target.value, to || '23:59')}
           />
-        </div>
-        <div className="field">
-          <label>Until</label>
+        </Field>
+        <Field label="Until">
           <input
             className="input"
             type="time"
             value={to}
             onChange={(e) => setHours(from || '00:00', e.target.value)}
           />
-        </div>
+        </Field>
       </div>
-      <div className="field">
-        <label>Days</label>
+      <Field label="Days">
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           {DAYS.map((name, i) => {
             const on = !d.days?.length || d.days.includes(i);
@@ -390,9 +378,8 @@ function OfferEditor({
             );
           })}
         </div>
-      </div>
-      <div className="field">
-        <label>Show the same visitor again after (minutes)</label>
+      </Field>
+      <Field label="Show the same visitor again after (minutes)">
         <input
           className="input"
           type="number"
@@ -408,7 +395,7 @@ function OfferEditor({
             })
           }
         />
-      </div>
+      </Field>
       <label className="row" style={{ gap: 10 }}>
         <input
           type="checkbox"

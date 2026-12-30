@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api';
-import { useToast } from '../ui';
+import { Field, useToast } from '../ui';
 import { OrientationCard } from './OrientationCard';
 import type { VenueCtx } from './Venue';
 
@@ -47,7 +47,7 @@ function VenueSettings({ venue, reload }: VenueCtx) {
         body: { name, address, accent, livePosition: live },
       });
       toast(
-        'Settings saved — colour and live position reach visitors with the next publish',
+        'Settings saved. Colour and live position reach visitors with the next publish',
       );
       reload();
     } catch (e) {
@@ -58,24 +58,21 @@ function VenueSettings({ venue, reload }: VenueCtx) {
     <div className="split">
       <div className="card col" style={{ gap: 16 }}>
         <h2>Venue</h2>
-        <div className="field">
-          <label>Name</label>
+        <Field label="Name">
           <input
             className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Address</label>
+        </Field>
+        <Field label="Address">
           <input
             className="input"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Brand colour</label>
+        </Field>
+        <Field label="Brand colour">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             {swatches.map((s) => (
               <button
@@ -107,7 +104,7 @@ function VenueSettings({ venue, reload }: VenueCtx) {
             Used for the route, the visitor's dot and pins on this venue's map.
             Keep it dark enough to read on white.
           </p>
-        </div>
+        </Field>
         <div className="field">
           <label className="check">
             <input

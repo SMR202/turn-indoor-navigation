@@ -6,29 +6,29 @@ const accounts = [
   {
     email: 'owner@harbour.demo',
     name: 'Amira Khan',
-    role: 'Venue owner · Harbour Group (demo)',
+    role: 'Venue owner, Harbour Group (demo)',
   },
   {
     email: 'editor@harbour.demo',
     name: 'Leo Park',
-    role: 'Editor · Harbour Group (demo)',
+    role: 'Editor, Harbour Group (demo)',
   },
   {
     email: 'home@turn.local',
     name: 'Home owner',
-    role: 'Owner · private home venue (if loaded)',
+    role: 'Owner, private home venue (if loaded)',
   },
   {
     email: 'ops@turn.local',
     name: 'TURN Operations',
-    role: 'TURN staff · all organisations',
+    role: 'TURN staff, all organisations',
   },
 ];
 
 /** The dark brand half and the form half shared by both sign-in pages. */
 function Page({ children }: { children: ReactNode }) {
   return (
-    <div className="signin">
+    <main className="signin">
       <section className="brand-panel">
         <div className="grid-bg" />
         <div className="row" style={{ position: 'relative', gap: 12 }}>
@@ -68,11 +68,11 @@ function Page({ children }: { children: ReactNode }) {
               strokeWidth="2"
             />
           </svg>
-          <h1
+          <h2
             style={{ fontSize: 40, lineHeight: 1.1, letterSpacing: '-0.03em' }}
           >
             Indoor navigation, managed.
-          </h1>
+          </h2>
           <p
             style={{
               color: '#B9BFCA',
@@ -82,7 +82,7 @@ function Page({ children }: { children: ReactNode }) {
             }}
           >
             Import floor plans, describe every place, plan beacons and publish a
-            venue visitors can navigate — then see how they use it.
+            venue visitors can navigate and see how they use it.
           </p>
           <div
             className="col"
@@ -91,7 +91,7 @@ function Page({ children }: { children: ReactNode }) {
             {[
               [
                 'layers',
-                'Floor plans in, routable maps out — validated before they go live',
+                'Floor plans become routable maps, checked before they go live',
               ],
               [
                 'beacon',
@@ -128,13 +128,13 @@ function Page({ children }: { children: ReactNode }) {
             fontSize: 12.5,
           }}
         >
-          TURN Studio for venues · TURN Ops for the TURN team
+          TURN Studio is for venues. TURN Ops is for the TURN team.
         </p>
       </section>
       <section className="form">
         <div>{children}</div>
       </section>
-    </div>
+    </main>
   );
 }
 

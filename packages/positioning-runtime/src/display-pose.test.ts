@@ -206,3 +206,41 @@ describe('large corrections', () => {
     expect(d.takeJump()).toBeNull();
   });
 });
+
+describe('walking pace', () => {
+  /** A steady walk: one step every 0.52 s, drawn at 60 frames a second. Returns speeds (m/s). */
+  const walk = (seconds: number, stopAt = Infinity) => {
+    const d = new DisplayPose();
+    d.setRoute([
+      { x: 0, y: 0 },
+      { x: 200, y: 0 },
+    ]);
+    d.update({ x: 0, y: 0 }, 0, true);
+    const speeds: number[] = [];
+    let last = 0;
+    let n = 0;
+    for (let i = 1; i <= seconds * 60; i++) {
+      const t = i / 60;
+      if (t < stopAt && t >= (n + 1) * 0.52)
+        d.update({ x: ++n * 0.68, y: 0 }, t, true);
+      const x = d.step(1 / 60)!.x;
+      speeds.push((x - last) * 60);
+      last = x;
+    }
+    return { speeds, x: last, target: n * 0.68 };
+  };
+  it('moves at an even speed between footfalls instead of stopping at each', () => {
+    const { speeds, x, target } = walk(15);
+    const steady = speeds.slice(5 * 60);
+    expect(Math.min(...steady)).toBeGreaterThan(1);
+    expect(Math.max(...steady)).toBeLessThan(1.6);
+    // And it stays within a step of the estimate.
+    expect(target - x).toBeLessThan(0.75);
+  });
+  it('comes to rest on the last estimate, without overshooting or sliding back', () => {
+    const { speeds, x, target } = walk(13, 10);
+    expect(x).toBeCloseTo(target, 2);
+    expect(Math.min(...speeds)).toBeGreaterThanOrEqual(0);
+    expect(speeds.at(-1)).toBeCloseTo(0, 3);
+  });
+});

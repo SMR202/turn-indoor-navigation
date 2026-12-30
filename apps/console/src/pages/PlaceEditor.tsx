@@ -6,7 +6,7 @@ import {
 } from '@turn/design';
 import type { ScenePlace } from '@turn/map-scene';
 import { api, type PlaceContent } from '../api';
-import { CatBadge, Drawer, useToast } from '../ui';
+import { Field, CatBadge, Drawer, useToast } from '../ui';
 
 /** Place details a venue team edits: name, category, description, hours, visibility. */
 export function PlaceEditor({
@@ -65,17 +65,15 @@ export function PlaceEditor({
         </div>
       </div>
       <div className="grid g2" style={{ gap: 12 }}>
-        <div className="field">
-          <label>Display name</label>
+        <Field label="Display name">
           <input
             className="input"
             value={draft.name ?? ''}
             placeholder={place.name}
             onChange={(e) => set({ name: e.target.value || undefined })}
           />
-        </div>
-        <div className="field">
-          <label>Category</label>
+        </Field>
+        <Field label="Category">
           <select
             className="select"
             value={draft.category ? normaliseCategory(draft.category) : ''}
@@ -90,10 +88,9 @@ export function PlaceEditor({
                 </option>
               ))}
           </select>
-        </div>
+        </Field>
       </div>
-      <div className="field">
-        <label>Description</label>
+      <Field label="Description">
         <textarea
           className="textarea"
           maxLength={600}
@@ -101,44 +98,40 @@ export function PlaceEditor({
           onChange={(e) => set({ description: e.target.value || undefined })}
           placeholder="What visitors find here"
         />
-      </div>
+      </Field>
       <div className="grid g2" style={{ gap: 12 }}>
-        <div className="field">
-          <label>Opening hours</label>
+        <Field label="Opening hours">
           <input
             className="input"
             value={draft.hours ?? ''}
             onChange={(e) => set({ hours: e.target.value || undefined })}
             placeholder="09:00–18:00"
           />
-        </div>
-        <div className="field">
-          <label>Phone</label>
+        </Field>
+        <Field label="Phone">
           <input
             className="input"
             value={draft.phone ?? ''}
             onChange={(e) => set({ phone: e.target.value || undefined })}
           />
-        </div>
+        </Field>
       </div>
-      <div className="field">
-        <label>Website</label>
+      <Field label="Website">
         <input
           className="input"
           value={draft.url ?? ''}
           onChange={(e) => set({ url: e.target.value || undefined })}
           placeholder="https://"
         />
-      </div>
-      <div className="field">
-        <label>Search tags</label>
+      </Field>
+      <Field label="Search tags">
         <input
           className="input"
           value={tags}
           onChange={(e) => setTags(e.target.value)}
           placeholder="coffee, wifi, toilets"
         />
-      </div>
+      </Field>
       <label className="check">
         <input
           type="checkbox"

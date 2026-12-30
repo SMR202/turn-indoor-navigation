@@ -151,8 +151,8 @@ export function TargetPlanner({
             value={String(plan ? plan.sites.length : current.length)}
           />
           <Stat
-            label="Typical error (median · 90%)"
-            value={`${fmt(shown.medianErrorMetres)} · ${fmt(shown.p90ErrorMetres)}`}
+            label="Typical error (median, 90%)"
+            value={`${fmt(shown.medianErrorMetres)}, ${fmt(shown.p90ErrorMetres)}`}
           />
           <Stat label="Right room" value={pct(shown.roomAccuracy)} />
         </div>

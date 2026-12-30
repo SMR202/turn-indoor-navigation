@@ -111,3 +111,40 @@ export function slicePolyline(points: P[], from: number, to: number): P[] {
   out.push({ x: end.x, y: end.y });
   return out.map(({ x, y }) => ({ x, y }));
 }
+
+/**
+ * How far along the route the dot is, for drawing: the nearest point on the line within a few
+ * metres of where the walker was last (a route may pass the same spot twice).
+ */
+export function drawnAlong(
+  points: P[],
+  dot: P,
+  near: number,
+  window = 6,
+): number {
+  let best = { along: near, distance: Infinity };
+  let travelled = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i]!;
+    const b = points[i + 1]!;
+    const len = d(a, b);
+    if (
+      len > 0 &&
+      travelled <= near + window &&
+      travelled + len >= near - window
+    ) {
+      const t =
+        ((dot.x - a.x) * (b.x - a.x) + (dot.y - a.y) * (b.y - a.y)) /
+        (len * len);
+      const lo = Math.max(0, (near - window - travelled) / len);
+      const hi = Math.min(1, (near + window - travelled) / len);
+      const k = Math.max(lo, Math.min(hi, t));
+      const q = { x: a.x + k * (b.x - a.x), y: a.y + k * (b.y - a.y) };
+      const distance = d(dot, q);
+      if (distance < best.distance)
+        best = { along: travelled + k * len, distance };
+    }
+    travelled += len;
+  }
+  return best.along;
+}

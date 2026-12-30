@@ -14,6 +14,7 @@ import {
   type Georeference,
   type Scene,
 } from '@turn/map-scene';
+import { Field } from '../ui';
 
 setWorkerUrl(`${location.origin}/maplibre/maplibre-gl-worker.mjs`);
 
@@ -190,20 +191,24 @@ export function GeoreferenceEditor({
           height: 420,
           borderRadius: 12,
           overflow: 'hidden',
-          border: '1px solid var(--line)',
+          border: '1px solid var(--c-line)',
         }}
       />
       <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
-        <div className="field" style={{ flex: '1 1 260px' }}>
-          <label>
-            Turn the plan: {Math.round(bearing)}° (direction the plan&apos;s top
-            faces)
-          </label>
+        <Field
+          label={
+            <>
+              Turn the plan: {Math.round(bearing)}° (direction the plan&apos;s
+              top faces)
+            </>
+          }
+          style={{ flex: '1 1 260px' }}
+        >
           <div className="row" style={{ gap: 8 }}>
             <button
               className="btn"
               type="button"
-              aria-label="Turn one degree left"
+              aria-label="−1°, turn left"
               onClick={() => setBearing((b) => (b + 359) % 360)}
             >
               −1°
@@ -221,15 +226,14 @@ export function GeoreferenceEditor({
             <button
               className="btn"
               type="button"
-              aria-label="Turn one degree right"
+              aria-label="+1°, turn right"
               onClick={() => setBearing((b) => (b + 1) % 360)}
             >
               +1°
             </button>
           </div>
-        </div>
-        <div className="field" style={{ flex: '0 1 180px' }}>
-          <label>Plan opacity</label>
+        </Field>
+        <Field label="Plan opacity" style={{ flex: '0 1 180px' }}>
           <input
             type="range"
             min={0.15}
@@ -239,9 +243,8 @@ export function GeoreferenceEditor({
             onChange={(e) => setOpacity(Number(e.target.value))}
             aria-label="Plan opacity"
           />
-        </div>
-        <div className="field" style={{ flex: '0 1 180px' }}>
-          <label>Background</label>
+        </Field>
+        <Field label="Background" style={{ flex: '0 1 180px' }}>
           <select
             className="input"
             value={basemap}
@@ -250,7 +253,7 @@ export function GeoreferenceEditor({
             <option value="imagery">Satellite</option>
             <option value="streets">Street map</option>
           </select>
-        </div>
+        </Field>
       </div>
     </div>
   );

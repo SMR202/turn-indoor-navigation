@@ -135,7 +135,7 @@ export function BeaconSurveyPanel({
           backgroundColor: c.surface,
         }}
       >
-        <Icon name="beacon" size={20} color={c.accent} />
+        <Icon name="beacon" size={20} color={c.accentText} />
         <View style={{ flex: 1, gap: 4 }}>
           <T v="callout" weight="600">
             Test your beacons
