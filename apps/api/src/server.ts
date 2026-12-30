@@ -108,14 +108,14 @@ const server = serve(
         'Dev sign-in: ops@turn.local (staff), owner@harbour.demo (owner), editor@harbour.demo (editor), home@turn.local (home)',
       );
     if (config.adminEmail) {
-      const token = firstAdmin(db, config.adminEmail);
+      const token = firstAdmin(db, config.adminEmail, config.adminReset);
       const base = config.publicUrl
         ? `${config.publicUrl}/studio/`
         : 'http://localhost:5173/';
       // The log of a server is read only by the people who run it; the link works once.
       if (token)
         console.log(
-          `First TURN Operations account: choose its password within 7 days at ${base}#/invite/${token}`,
+          `TURN Operations account: choose its password within 7 days at ${base}#/invite/${token}`,
         );
     }
   },

@@ -300,6 +300,46 @@ describe('a server open to the internet', () => {
     expect(r.stored).toBe(1);
   });
 
+  it('does not believe times that would outlive the retention', async () => {
+    const early = Date.now();
+    await send('/public/events', [
+      {
+        venueId: 'turn-demo-centre',
+        type: 'venue_opened',
+        session: 'future-one',
+        at: '2099-01-01T00:00:00.000Z',
+      },
+    ]);
+    const { at } = db
+      .prepare("SELECT at FROM events WHERE session = 'future-one'")
+      .get() as { at: string };
+    expect(Date.parse(at)).toBeGreaterThanOrEqual(early);
+    expect(Date.parse(at)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('slows guessing at one account from many addresses', async () => {
+    app = createApp(db, { devAuth: false, trustedProxies: 1 });
+    const from = (i: number) =>
+      app.request('/auth/login', {
+        method: 'POST',
+        headers: { 'X-Forwarded-For': `10.0.0.${i}` },
+        body: JSON.stringify({ email: 'ops@turn.local', password: 'guess' }),
+      });
+    // In batches: every try is a slow password check.
+    const statuses: number[] = [];
+    for (let i = 0; i < 101; i += 20)
+      statuses.push(
+        ...(
+          await Promise.all(
+            Array.from({ length: Math.min(20, 101 - i) }, (_, k) =>
+              from(i + k),
+            ),
+          )
+        ).map((r) => r.status),
+      );
+    expect(statuses.filter((s) => s === 429)).toHaveLength(1);
+  }, 30_000);
+
   it('counts requests again after the window', () => {
     let t = 0;
     const limit = new RateLimiter(1, 1000, () => t);
@@ -426,5 +466,7 @@ describe('files and upkeep', () => {
       (await send('/auth/set-password', { token, password: PASSWORD })).status,
     ).toBe(200);
     expect(firstAdmin(db, 'admin@turn.example')).toBeNull();
+    // Someone who forgot it, with access to the server's settings, gets a new link.
+    expect(firstAdmin(db, 'admin@turn.example', true)).not.toBeNull();
   });
 });

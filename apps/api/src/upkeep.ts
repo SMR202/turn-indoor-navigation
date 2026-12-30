@@ -52,13 +52,18 @@ export function backUp(db: Db, dir: string, at = Date.now()): string | null {
 
 /**
  * The first TURN staff account. Returns a one-time token to choose its password, or null once the
- * account has one.
+ * account has one, unless `reset` asks for a new one: staff belong to no organisation, so nobody
+ * can send them a link from Studio.
  */
-export function firstAdmin(db: Db, email: string): string | null {
+export function firstAdmin(
+  db: Db,
+  email: string,
+  reset = false,
+): string | null {
   const found = db
     .prepare('SELECT id, password_hash FROM users WHERE email = ?')
     .get(email) as { id: string; password_hash: string | null } | undefined;
-  if (found?.password_hash) return null;
+  if (found?.password_hash && !reset) return null;
   const id = found?.id ?? 'usr_admin';
   if (!found)
     db.prepare(

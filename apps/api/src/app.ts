@@ -402,6 +402,8 @@ export function createApp(
   // Guessing is slowed per account and per address, so neither one alone gets many tries.
   const triesPerAccount = new RateLimiter(10, 15 * 60_000);
   const triesPerAddress = new RateLimiter(60, 15 * 60_000);
+  // Across all addresses. Higher, so that a stranger cannot easily lock a person out.
+  const triesPerEmail = new RateLimiter(100, 60 * 60_000);
   app.post('/auth/login', async (c) => {
     const body = z
       .object({ email: z.string().email(), password: z.string().max(200) })
@@ -409,7 +411,8 @@ export function createApp(
     const email = body.email.toLowerCase();
     const wait =
       triesPerAddress.hit(address(c)) ??
-      triesPerAccount.hit(`${address(c)} ${email}`);
+      triesPerAccount.hit(`${address(c)} ${email}`) ??
+      triesPerEmail.hit(email);
     if (wait) return slowDown(c, wait);
     const user = one<User & { password_hash: string | null }>(
       'SELECT * FROM users WHERE email = ?',
@@ -1390,6 +1393,15 @@ export function createApp(
       }),
     );
     const accepted = events.filter((e) => served.has(e.venueId));
+    // A phone sends its events within seconds. A time far from that (a wrong clock, or invented)
+    // would count for the wrong day and outlive the time we promise to keep events.
+    const received = Date.now();
+    const at = (sent?: string) => {
+      const t = Date.parse(sent ?? '');
+      return t > received - DAY && t <= received
+        ? new Date(t).toISOString()
+        : new Date(received).toISOString();
+    };
     for (const e of accepted)
       run(
         'INSERT INTO events (venue_id, type, place_id, query, session, at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -1398,7 +1410,7 @@ export function createApp(
         e.placeId ?? null,
         e.query?.trim().slice(0, 80) ?? null,
         e.session,
-        e.at ?? now(),
+        at(e.at),
       );
     return c.json({ stored: accepted.length });
   });

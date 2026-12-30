@@ -12,6 +12,7 @@ FACT (2026-12-30): the server build was exercised locally in a browser. It has n
 | `TURN_PUBLIC_URL`                                  | Required. The https address people open. QR codes and invitation links use it, so choose the final domain before printing any code.                |
 | `TURN_CONTACT_EMAIL`                               | Required. Shown on `/privacy`.                                                                                                                     |
 | `TURN_ADMIN_EMAIL`                                 | The first TURN Operations account. At the first start the server log shows a link to choose its password; it works once and ends after 7 days.     |
+| `TURN_ADMIN_RESET`                                 | `on` shows a new password link for that account at the next start, for a forgotten password. Unset it afterwards.                                  |
 | `TURN_TRUSTED_PROXIES`                             | How many proxies of the host stand in front (1 on Fly.io). Wrong values make the request limits count the proxy, or let callers invent an address. |
 | `TURN_DEMO_VENUE`                                  | `on` adds the fictional TURN Demo Centre, without its demo accounts.                                                                               |
 | `TURN_ANDROID_PACKAGE`, `TURN_ANDROID_CERT_SHA256` | The app's id and the SHA-256 of its signing key (Play Console, App signing), so that QR links open the app.                                        |

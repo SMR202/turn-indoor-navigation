@@ -16,6 +16,8 @@ const environment = z.object({
     .transform((u) => u.replace(/\/+$/, ''))
     .optional(),
   TURN_ADMIN_EMAIL: z.email().optional(),
+  /** Shows a new password link for that account at every start, until it is unset. */
+  TURN_ADMIN_RESET: flag.default(false),
   TURN_CONTACT_EMAIL: z.email().optional(),
   TURN_TRUSTED_PROXIES: z.coerce.number().int().min(0).max(5).default(0),
   TURN_DEV_AUTH: flag.optional(),
@@ -74,6 +76,7 @@ export function readConfig(
     dataDir: e.TURN_DATA_DIR ?? resolve(root, 'work/api-data'),
     publicUrl: e.TURN_PUBLIC_URL,
     adminEmail: e.TURN_ADMIN_EMAIL?.toLowerCase(),
+    adminReset: e.TURN_ADMIN_RESET,
     contactEmail: e.TURN_CONTACT_EMAIL,
     trustedProxies: e.TURN_TRUSTED_PROXIES,
     devAuth: e.TURN_DEV_AUTH ?? !production,
