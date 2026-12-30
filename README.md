@@ -8,8 +8,6 @@ TURN powers its own reference app and future venue apps/SDK integrations. Centau
 
 ## Setup
 
-Until these changes are merged, check out `codex/native-step-comparison` after cloning (or clone with `--branch codex/native-step-comparison`).
-
 Use Node **24.19.0** (.nvmrc), npm 10/11 and Git. No secrets/database/services required.
 
 ```sh
@@ -24,14 +22,16 @@ Existing checkout: pull your working branch, then `npm ci`. Commit the root lock
 
 From the repository root, launch the phone app with `npm start -- --go --lan` (or `npm run mobile -- --go --lan`). Both explicitly target `apps/mobile`. Do not run bare `npx expo start` from the repository root: Expo will choose its default `AppEntry.js` and fail to find `../../App`. For direct CLI use, run `npx expo start apps/mobile --go --lan`.
 
-| Command              | Purpose                                           |
-| -------------------- | ------------------------------------------------- |
-| `npm run mobile`     | Start Expo; open on compatible Expo Go device     |
-| `npm run web`        | Browser preview                                   |
-| `npm run export:web` | Static bundle in apps/mobile/dist                 |
-| `npm run check`      | Types, unit tests, lint, format, local docs links |
-| `npm test`           | UI-independent contracts/venue/routing tests      |
-| `npm run format`     | Format active code/docs                           |
+| Command                | Purpose                                           |
+| ---------------------- | ------------------------------------------------- |
+| `npm run mobile`       | Start Expo; open on compatible Expo Go device     |
+| `npm run web`          | Browser preview                                   |
+| `npm run export:web`   | Static bundle in apps/mobile/dist                 |
+| `npm run check`        | Types, unit tests, lint, format, local docs links |
+| `npm test`             | UI-independent contracts/venue/routing tests      |
+| `npm run format`       | Format active code/docs                           |
+| `npm run platform`     | API, TURN Studio and visitor app for development  |
+| `npm run build:server` | The hosted server in dist/server                  |
 
 The SDK 57 app supports private, locally bundled plan-derived maps, room selection, zoom, guided test courses, saved calibration, walked trails and endpoint evaluation. A fresh clone uses the fictional demo; private plans are deliberately excluded from Git. See [local venues and guided testing](docs/LOCAL_VENUES.md). Experimental step/yaw tracking and replay are implemented; physical accuracy is unmeasured. [Phone testing](docs/PHONE_TESTING.md) covers the sensor protocol. [Phone remote](docs/PHONE_REMOTE.md) takes screenshots and drives TURN on the test iPhone and Android phones from the computer. [Demo laptop](docs/DEMO_LAPTOP.md): `npm run demo` serves the phones from one window; `npm run demo:kit` packs another computer.
 
@@ -53,4 +53,4 @@ For Pixel/Android motion testing, use the [TURN Android development build 3](doc
 - research, experiments, decisions, datasets: retained evidence/policies.
 - scripts: validation helpers. Other modules are added with executable work.
 
-[Development setup](docs/DEVELOPMENT.md) covers devices, native builds and future migrations. Backend/admin are not implemented and have no run command or required server; see [status](docs/workstreams/backend-admin/STATUS.md). [E001–E003](experiments/EXPERIMENT_LOG.md) remain proposed physical experiments, independent of static product progress. Read [dataset policy](datasets/README.md) before collection. The [original audit](research/ACCELERATION_AUDIT.md) remains historical evidence.
+[Development setup](docs/DEVELOPMENT.md) covers devices, native builds and future migrations. The server, TURN Studio and the visitor app are described in [hosting and release](docs/DEPLOYMENT.md) and the [backend status](docs/workstreams/backend-admin/STATUS.md). [E001–E003](experiments/EXPERIMENT_LOG.md) remain proposed physical experiments, independent of static product progress. Read [dataset policy](datasets/README.md) before collection. The [original audit](research/ACCELERATION_AUDIT.md) remains historical evidence.

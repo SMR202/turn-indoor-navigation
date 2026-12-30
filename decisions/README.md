@@ -23,3 +23,4 @@ Use sequential ADR IDs. Accepted decisions remain in history; supersede rather t
 - [ADR-0018: offers are decided on the phone](0018-offers-decided-on-the-phone.md)
 - [ADR-0019: two start hypotheses, compass doubt and lost-position recovery](0019-start-hypotheses-and-recovery.md)
 - [ADR-0020: buildings are built from single-floor exports by wall alignment and vertical cores](0020-buildings-from-floor-exports.md)
+- [ADR-0021: one hosted server](0021-one-hosted-server.md)

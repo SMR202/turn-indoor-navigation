@@ -1,10 +1,20 @@
 # TURN project state
 
-Updated: 2026-11-14.
+Updated: 2026-12-30.
 
 ## Current milestone
 
 M0/M1/M2 and experimental PDR implemented. Current branch `codex/native-step-comparison` includes settled starts, labelled trials, native/manual count comparison, local history and one-tap LAN transfer. Fourteen inbox recordings were replayed; new sessions now use a versioned experimental motion filter. General localization accuracy remains unvalidated.
+
+## Launch — 2026-12-30 (Plan 008)
+
+[Plan 008](../plans/active/008-launch.md) is the plan of record; Plan 005 still sets the accuracy targets. `ios-dev-build` (buildings, walk logs) and `claude/turn-smoothness` are combined here. IMPLEMENTED ([ADR-0021](../decisions/0021-one-hosted-server.md)): password sign-in with invitations, limits, backups, retention, privacy page, one deployable server with Studio and the visitor web app, setup codes for phones, whole-building import, web-link QR codes, and a store variant of the visitor app.
+
+Fixed: the visitor app did not bundle after the smoothness work; waiting at the stairs moved the walker up a floor by itself; a map could hide another customer's venue.
+
+Validation: unit and API tests; in a headless browser against the production server build: invitation, password, new organisation and venue, building import, publish, setup code, then a visitor opening a printed link, choosing a place and starting guidance. Not validated: hosting, any physical phone, any building. Accuracy is still unmeasured.
+
+Next action: the owner's items in Plan 008 (hosting, store accounts, testers, map permission).
 
 ## Product excellence — 2026-11-14 (Plan 005)
 
