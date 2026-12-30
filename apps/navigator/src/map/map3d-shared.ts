@@ -104,7 +104,7 @@ export function pickPlace(features: Feature[]): {
     : { placeId: null, roomId: null };
 }
 
-type DotFrame = {
+export type DotFrame = {
   x: number;
   y: number;
   sigma: number;
@@ -112,6 +112,21 @@ type DotFrame = {
   live: boolean;
   visible: boolean;
 };
+
+/** Same dot on screen: a standing walker still gets frames, which need not reach the map. */
+export function sameDotFrame(a: DotFrame | null, b: DotFrame | null) {
+  return (
+    a === b ||
+    (a !== null &&
+      b !== null &&
+      a.x === b.x &&
+      a.y === b.y &&
+      a.sigma === b.sigma &&
+      a.heading === b.heading &&
+      a.live === b.live &&
+      a.visible === b.visible)
+  );
+}
 
 /**
  * Glides the live dot between the 10 Hz display steps: each new step is reached over the next

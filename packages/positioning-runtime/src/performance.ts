@@ -84,6 +84,69 @@ export class FrameMeter {
   }
 }
 
+/** How smooth a stretch of frames or a run of timed jobs was, for comparing phones and builds. */
+export type TimingSummary = {
+  /** How many frames or jobs it covers. */
+  count: number;
+  medianMs: number;
+  /** 95 in 100 were at most this long. */
+  p95Ms: number;
+  maxMs: number;
+  /** Share (0–1) of frames that took more than one and a half normal frames: visible stutter. */
+  slowShare: number;
+};
+
+/** Summarises frame gaps or job times (ms); null when there are none. */
+export function summarizeTimes(
+  times: readonly number[],
+  /** A normal frame (ms); a frame over 1.5 times this counts as slow. Defaults to the median. */
+  normalMs?: number,
+): TimingSummary | null {
+  const sorted = times.filter((t) => Number.isFinite(t) && t >= 0);
+  if (!sorted.length) return null;
+  sorted.sort((a, b) => a - b);
+  const at = (q: number) =>
+    sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]!;
+  const median = at(0.5);
+  const limit = 1.5 * (normalMs ?? median);
+  return {
+    count: sorted.length,
+    medianMs: median,
+    p95Ms: at(0.95),
+    maxMs: sorted[sorted.length - 1]!,
+    slowShare: sorted.filter((t) => t > limit).length / sorted.length,
+  };
+}
+
+/** Keeps the latest timings (ms) in a fixed ring, cheap enough to feed from every sensor event. */
+export class TimingRing {
+  private readonly times: Float64Array;
+  private next = 0;
+  private filled = 0;
+  constructor(size = 600) {
+    this.times = new Float64Array(Math.max(1, size));
+  }
+  add(ms: number) {
+    if (!Number.isFinite(ms) || ms < 0) return;
+    this.times[this.next] = ms;
+    this.next = (this.next + 1) % this.times.length;
+    this.filled = Math.min(this.filled + 1, this.times.length);
+  }
+  clear() {
+    this.next = 0;
+    this.filled = 0;
+  }
+  get size() {
+    return this.filled;
+  }
+  summary(normalMs?: number): TimingSummary | null {
+    return summarizeTimes(
+      Array.from(this.times.subarray(0, this.filled)),
+      normalMs,
+    );
+  }
+}
+
 /** What a phone can sense; each missing item has a fallback (Plan 005 §8). */
 export type DeviceCapabilities = {
   /** Steps and turns. */

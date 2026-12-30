@@ -7,21 +7,47 @@ export type RouteResult =
   | { status: 'ok'; route: Route }
   | { status: 'unreachable' | 'invalid-endpoint' };
 
-type Routable = {
-  nodes: Map<string, VenuePackage['nodes'][number]>;
-  graph: Graph;
+type Built = {
+  nodes: VenuePackage['nodes'];
+  edges: VenuePackage['edges'];
+  nodeCount: number;
+  edgeCount: number;
+  byId: Map<string, VenuePackage['nodes'][number]>;
+  graphs: { all?: Graph; stepFree?: Graph };
 };
 /**
- * The walk graph of a venue, built once per package object and step-free setting: a building has
- * hundreds of edges, and lists and live guidance ask for many routes from the same package.
- * Packages are treated as immutable (a changed map is a new object).
+ * One routing graph per venue package (and per step-free choice), built on first use. Screens ask
+ * for many routes from the same package (a distance for every place in the list, the journey, every
+ * re-route); building the graph again for each one was most of their cost.
  */
-const graphs = new WeakMap<VenuePackage, Map<boolean, Routable>>();
-function routable(venue: VenuePackage, stepFree: boolean): Routable {
-  let byMode = graphs.get(venue);
-  if (!byMode) graphs.set(venue, (byMode = new Map()));
-  const known = byMode.get(stepFree);
-  if (known) return known;
+const built = new WeakMap<VenuePackage, Built>();
+function prepared(venue: VenuePackage): Built {
+  const b = built.get(venue);
+  // A package edited in place (arrays swapped or grown) gets a fresh graph.
+  if (
+    b &&
+    b.nodes === venue.nodes &&
+    b.edges === venue.edges &&
+    b.nodeCount === venue.nodes.length &&
+    b.edgeCount === venue.edges.length
+  )
+    return b;
+  const fresh: Built = {
+    nodes: venue.nodes,
+    edges: venue.edges,
+    nodeCount: venue.nodes.length,
+    edgeCount: venue.edges.length,
+    byId: new Map(venue.nodes.map((node) => [node.id, node])),
+    graphs: {},
+  };
+  built.set(venue, fresh);
+  return fresh;
+}
+function graphFor(venue: VenuePackage, stepFree: boolean) {
+  const b = prepared(venue);
+  const key = stepFree ? 'stepFree' : 'all';
+  const cached = b.graphs[key];
+  if (cached) return cached;
   const graph = new Graph({ directed: true, multigraph: true });
   for (const node of venue.nodes) graph.setNode(node.id);
   for (const edge of venue.edges) {
@@ -30,17 +56,15 @@ function routable(venue: VenuePackage, stepFree: boolean): Routable {
     if (edge.bidirectional)
       graph.setEdge(edge.to, edge.from, edge.distanceMetres, edge.id);
   }
-  const made = {
-    nodes: new Map(venue.nodes.map((node) => [node.id, node])),
-    graph,
-  };
-  byMode.set(stepFree, made);
-  return made;
+  b.graphs[key] = graph;
+  return graph;
 }
-function shortestPaths(
-  { graph }: Routable,
+function shortestFrom(
+  venue: VenuePackage,
   sourceNodeId: string,
-): ReturnType<typeof alg.dijkstra> {
+  stepFree: boolean,
+) {
+  const graph = graphFor(venue, stepFree);
   return alg.dijkstra(
     graph,
     sourceNodeId,
@@ -49,20 +73,19 @@ function shortestPaths(
 }
 
 /**
- * Routing cost (metres-equivalent, stairs and lifts included) from one node to every node it can
- * reach: one shortest-path run for a whole list of places, instead of one route per place.
+ * Walking distance (metres) from one node to every node it can reach, from a single shortest-path
+ * search: use this instead of one `calculateRoute` per destination when only distances are needed.
  */
-export function distancesFrom(
+export function routeDistances(
   venue: VenuePackage,
   sourceNodeId: string,
   options: { stepFree?: boolean } = {},
 ): Map<string, number> {
-  const r = routable(venue, options.stepFree ?? false);
   const out = new Map<string, number>();
-  if (!r.nodes.has(sourceNodeId)) return out;
-  const paths = shortestPaths(r, sourceNodeId);
-  for (const [id, p] of Object.entries(paths))
-    if (Number.isFinite(p.distance)) out.set(id, p.distance);
+  if (!prepared(venue).byId.has(sourceNodeId)) return out;
+  const paths = shortestFrom(venue, sourceNodeId, options.stepFree ?? false);
+  for (const [id, path] of Object.entries(paths))
+    if (Number.isFinite(path.distance)) out.set(id, path.distance);
   return out;
 }
 
@@ -73,11 +96,10 @@ export function calculateRoute(
   destinationNodeId: string,
   options: { stepFree?: boolean } = {},
 ): RouteResult {
-  const r = routable(venue, options.stepFree ?? false);
-  const nodes = r.nodes;
+  const nodes = prepared(venue).byId;
   if (!nodes.has(sourceNodeId) || !nodes.has(destinationNodeId))
     return { status: 'invalid-endpoint' };
-  const paths = shortestPaths(r, sourceNodeId);
+  const paths = shortestFrom(venue, sourceNodeId, options.stepFree ?? false);
   const distanceMetres = paths[destinationNodeId]!.distance;
   if (!Number.isFinite(distanceMetres)) return { status: 'unreachable' };
   const nodeIds = [destinationNodeId];
