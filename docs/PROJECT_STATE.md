@@ -8,7 +8,7 @@ M0/M1/M2 and experimental PDR implemented. Current branch `codex/native-step-com
 
 ## Launch — 2026-12-30 (Plan 008)
 
-[Plan 008](../plans/active/008-launch.md) is the plan of record; Plan 005 still sets the accuracy targets. `ios-dev-build` (buildings, walk logs) and `claude/turn-smoothness` are combined here. IMPLEMENTED ([ADR-0021](../decisions/0021-one-hosted-server.md)): password sign-in with invitations, limits, backups, retention, privacy page, one deployable server with Studio and the visitor web app, setup codes for phones, whole-building import, web-link QR codes, and a store variant of the visitor app.
+[Plan 008](../plans/active/008-launch.md) is the plan of record; Plan 005 still sets the accuracy targets. `ios-dev-build` (buildings, walk logs) and `claude/turn-smoothness` are combined here. IMPLEMENTED ([ADR-0021](../decisions/0021-one-hosted-server.md)): password sign-in with invitations, limits, backups, retention, privacy page, one deployable server with Studio and the visitor web app, setup codes for phones, whole-building import, web-link QR codes, and a store variant of the visitor app. DECISION: visitors get the live position only after the venue switches it on in Studio (Settings) and publishes; until then the app shows steps. Development builds, private venues and phones with a setup code always have it.
 
 Fixed: the visitor app did not bundle after the smoothness work; waiting at the stairs moved the walker up a floor by itself; a map could hide another customer's venue.
 

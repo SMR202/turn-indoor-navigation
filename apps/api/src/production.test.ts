@@ -102,7 +102,8 @@ describe('accounts', () => {
       );
     expect(statuses.slice(0, 10)).toEqual(Array(10).fill(401));
     expect(statuses.slice(10)).toEqual([429, 429]);
-  });
+    // Ten deliberately slow password hashes: about 4 s on an idle machine.
+  }, 30_000);
 
   it('uses an invitation once, and a reset ends the old sessions', async () => {
     const owner = await signUp('usr_owner');
@@ -348,6 +349,27 @@ describe('a server open to the internet', () => {
     expect(limit.hit('b')).toBeNull();
     t = 1000;
     expect(limit.hit('a')).toBeNull();
+  });
+});
+
+describe('live position', () => {
+  it('stays off for visitors until the venue switches it on and publishes', async () => {
+    const token = await signUp('usr_owner');
+    const shown = async () =>
+      (
+        await read<{ content: { livePosition?: boolean } }>(
+          send('/public/venues/turn-demo-centre'),
+        )
+      ).content.livePosition;
+    expect(await shown()).toBeUndefined();
+    await send(
+      '/venues/turn-demo-centre',
+      { livePosition: true },
+      { token, method: 'PATCH' },
+    );
+    expect(await shown()).toBeUndefined();
+    await send('/venues/turn-demo-centre/publish', {}, { token });
+    expect(await shown()).toBe(true);
   });
 });
 

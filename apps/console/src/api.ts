@@ -104,6 +104,8 @@ export type VenueContent = {
   rooms: Record<string, RoomEdit>;
   beacons: Beacon[];
   branding: { accent?: string };
+  /** Visitors get the moving dot (off until measured in the building). */
+  livePosition?: boolean;
   /** Where the venue sits on Earth and which way is north (ADR-0014). */
   georeference?: {
     lat: number;

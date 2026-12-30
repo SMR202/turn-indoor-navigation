@@ -80,6 +80,8 @@ export function useLiveSession(
   profile: DeviceProfile | null = null,
   /** Filter size for this phone's performance tier (Plan 005 §12). */
   particles: number | null = null,
+  /** Whether this venue offers a live position to this phone. */
+  offered = true,
 ) {
   const ref = useRef<LivePositioning | null>(null);
   const [state, setState] = useState<LiveStatus | null>(null);
@@ -103,8 +105,14 @@ export function useLiveSession(
   const sharedAt = useRef(0);
 
   const availableOn = useCallback(
-    (f: string) => liveAvailability(pkg, f),
-    [pkg],
+    (f: string) =>
+      offered
+        ? liveAvailability(pkg, f)
+        : {
+            available: false,
+            reason: 'Follow the steps and tap the arrow after each one.',
+          },
+    [pkg, offered],
   );
   const stop = useCallback(() => {
     ref.current?.stop();
@@ -338,7 +346,7 @@ export function useLiveSession(
     [placements],
   );
   /** Beacon-only position, when the venue has at least two beacons with a reference RSSI. */
-  const canLocate = Platform.OS !== 'web' && usable.length >= 2;
+  const canLocate = offered && Platform.OS !== 'web' && usable.length >= 2;
   const locate = useCallback(
     (waitMs = 6000) => locateWithBeacons(pkg, placementsRef.current, waitMs),
     [pkg],

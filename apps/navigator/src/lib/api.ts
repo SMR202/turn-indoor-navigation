@@ -48,6 +48,8 @@ export type VenueContent = {
     planned?: boolean;
   }[];
   branding: { accent?: string };
+  /** The venue offers the moving dot to visitors: switched on once it was measured there. */
+  livePosition?: boolean;
   /** Where the venue sits on Earth and which way is north (ADR-0014). */
   georeference?: {
     lat: number;

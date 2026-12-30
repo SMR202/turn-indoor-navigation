@@ -23,7 +23,7 @@ DECISION: launch in two steps. **Launch 1** needs no beacons: maps, search, rout
 - [ ] Beacon day: mount, set up with a setup code, calibrate ([beacon setup](../../docs/BEACON_SETUP.md))
 - [ ] Walks with marked true positions on both phones
 - [ ] Median error at most 2 m, 90% within 4 m, wrong floor in at most 1 of 20 changes ([Plan 005](005-turn-masterplan-excellence.md))
-- [ ] Turn on live position for the venue
+- [ ] Turn on live position for the venue (Studio, Settings; off by default, so Launch 1 shows steps)
 
 ## Later
 

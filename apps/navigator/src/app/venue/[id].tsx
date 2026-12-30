@@ -357,6 +357,8 @@ function Experience({
     bundle.source === 'live',
     profile,
     performance.settings.particles,
+    // Always on for the people who test it: development, private venues and setup phones.
+    __DEV__ || mayWrite || bundle.content.livePosition === true,
   );
   const liveAvailability = live.availableOn(start.floorId);
   const [guidance, setGuidance] = useState<Guidance>(

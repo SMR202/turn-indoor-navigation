@@ -136,6 +136,8 @@ export const venueContentSchema = z.object({
         .optional(),
     })
     .default({}),
+  /** Visitors get the moving dot. Off until it was measured in the building (Plan 008). */
+  livePosition: z.boolean().optional(),
   georeference: z
     .object({
       lat: z.number().min(-85).max(85),
@@ -720,10 +722,13 @@ export function createApp(
           .string()
           .regex(/^#[0-9a-fA-F]{6}$/)
           .optional(),
+        livePosition: z.boolean().optional(),
       })
       .parse(await c.req.json());
     const content = venueContentSchema.parse(JSON.parse(v.content));
     if (body.accent) content.branding.accent = body.accent;
+    if (body.livePosition !== undefined)
+      content.livePosition = body.livePosition;
     run(
       'UPDATE venues SET name = ?, address = ?, content = ?, updated_at = ? WHERE id = ?',
       body.name ?? v.name,

@@ -28,7 +28,7 @@ if grep -E "FATAL EXCEPTION|ReactNativeJS.*(Error|Unhandled)" smoke/log.txt; the
   exit 1
 fi
 adb shell pidof "$id" >/dev/null || { echo "The app is not running any more."; exit 1; }
-for words in "TURN Demo Centre" "Main Entrance"; do
+for words in "TURN Demo Centre" "You are at Main Entrance"; do
   grep -q "$words" smoke/venue.xml || { echo "The venue screen does not show: $words"; exit 1; }
 done
 echo "The app started and opened the demo venue."
