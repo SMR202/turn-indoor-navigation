@@ -1,5 +1,8 @@
 import { Hono, type Context } from 'hono';
+import { HTTPException } from 'hono/http-exception';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -14,6 +17,37 @@ import {
 } from '@turn/venue-model';
 import { applyVenueEdits } from '@turn/map-scene';
 import type { Db } from './db';
+import { clientAddress, RateLimiter } from './limits';
+import {
+  hashPassword,
+  newSecret,
+  newSetupCode,
+  passwordSchema,
+  secretHash,
+  verifyPassword,
+} from './passwords';
+
+const DAY = 864e5;
+export const SESSION_DAYS = 30;
+export const INVITE_DAYS = 7;
+export const SETUP_CODE_MINUTES = 15;
+export const SETUP_ACCESS_DAYS = 30;
+const from = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+/** A one-time link token with which this person chooses a password; replaces an earlier one. */
+export function createInvite(db: Db, userId: string) {
+  const token = newSecret();
+  db.prepare('DELETE FROM invites WHERE user_id = ?').run(userId);
+  db.prepare(
+    'INSERT INTO invites (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)',
+  ).run(
+    secretHash(token),
+    userId,
+    from(INVITE_DAYS * DAY),
+    new Date().toISOString(),
+  );
+  return token;
+}
 
 /** Venue content that lives beside the geometry: place details, beacon layout, branding. */
 export const placeContentSchema = z.object({
@@ -228,6 +262,12 @@ export function createApp(
     lanHost?: string;
     /** Folder with the map's glyphs/ and icons/ (packages/map-scene/assets). */
     mapAssetsDir?: string;
+    /** Address visitors and staff reach this server at, e.g. https://turn.example. */
+    publicUrl?: string;
+    /** Proxies of ours in front of this server (their X-Forwarded-For is believed). */
+    trustedProxies?: number;
+    /** Requests a minute from one address to the public write endpoints. */
+    publicWritesPerMinute?: number;
   } = {},
 ) {
   const app = new Hono<{ Variables: Vars }>();
@@ -235,17 +275,55 @@ export function createApp(
     '*',
     cors({
       origin: '*',
-      allowHeaders: ['Authorization', 'Content-Type', 'If-None-Match'],
+      allowHeaders: [
+        'Authorization',
+        'Content-Type',
+        'If-None-Match',
+        'X-TURN-Setup',
+      ],
       exposeHeaders: ['ETag'],
     }),
   );
+  // Maps are read by apps on other origins (Studio in development, the visitor app's web build).
+  app.use('*', secureHeaders({ crossOriginResourcePolicy: 'cross-origin' }));
+  const tooLarge = (c: Context) =>
+    c.json({ error: 'That is too large to send.' }, 413);
+  const smallBody = bodyLimit({ maxSize: 256 * 1024, onError: tooLarge });
+  const planBody = bodyLimit({ maxSize: 24 * 1024 * 1024, onError: tooLarge });
+  app.use('*', (c, next) =>
+    /^\/venues\/[^/]+\/(import|package)$/.test(c.req.path)
+      ? planBody(c, next)
+      : smallBody(c, next),
+  );
+  const slowDown = (c: Context, seconds: number) =>
+    c.json({ error: 'Too many requests. Wait a little and try again.' }, 429, {
+      'Retry-After': String(seconds),
+    });
+  const address = (c: Context) => clientAddress(c, options.trustedProxies ?? 0);
+  const publicWrites = new RateLimiter(
+    options.publicWritesPerMinute ?? 120,
+    60_000,
+  );
+  app.use('/public/*', async (c, next) => {
+    if (c.req.method === 'GET' || c.req.method === 'OPTIONS')
+      return await next();
+    const wait = publicWrites.hit(address(c));
+    if (wait) return slowDown(c, wait);
+    return await next();
+  });
   app.onError((err, c) => {
     if (err instanceof z.ZodError)
       return c.json(
         { error: 'Invalid request', issues: err.issues.slice(0, 5) },
         400,
       );
-    return c.json({ error: err.message || 'Server error' }, 500);
+    // Hono's own errors carry the right status (for example a malformed request body).
+    if (err instanceof HTTPException) return err.getResponse();
+    if (err instanceof SyntaxError)
+      return c.json({ error: 'The request is not valid JSON.' }, 400);
+    // What went wrong inside goes to the log, never to the caller.
+    console.error(`[error] ${c.req.method} ${c.req.path}`, err);
+    return c.json({ error: 'Something went wrong on the TURN server.' }, 500);
   });
   const one = <T>(sql: string, ...args: (string | number | null)[]) =>
     db.prepare(sql).get(...args) as T | undefined;
@@ -262,8 +340,9 @@ export function createApp(
     const token = c.req.header('Authorization')?.replace(/^Bearer /, '');
     const user = token
       ? one<User>(
-          'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?',
-          token,
+          'SELECT u.id, u.email, u.name, u.role, u.org_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires_at > ?',
+          secretHash(token),
+          now(),
         )
       : undefined;
     if (!user) return c.json({ error: 'Sign in required' }, 401);
@@ -287,14 +366,95 @@ export function createApp(
     return v;
   };
 
-  app.get('/health', (c) =>
-    c.json({
+  app.get('/health', (c) => {
+    one('SELECT 1 AS ok');
+    return c.json({
       ok: true,
       service: 'turn-api',
       time: now(),
       lanHost: options.lanHost ?? null,
-    }),
-  );
+      devAuth: options.devAuth !== false,
+      publicUrl: options.publicUrl ?? null,
+    });
+  });
+  const publicUser = (u: User) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+    role: u.role,
+    org_id: u.org_id,
+  });
+  const startSession = (user: User) => {
+    const token = newSecret();
+    run(
+      'INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+      secretHash(token),
+      user.id,
+      now(),
+      from(SESSION_DAYS * DAY),
+    );
+    return { token, user: publicUser(user) };
+  };
+  // Guessing is slowed per account and per address, so neither one alone gets many tries.
+  const triesPerAccount = new RateLimiter(10, 15 * 60_000);
+  const triesPerAddress = new RateLimiter(60, 15 * 60_000);
+  app.post('/auth/login', async (c) => {
+    const body = z
+      .object({ email: z.string().email(), password: z.string().max(200) })
+      .parse(await c.req.json());
+    const email = body.email.toLowerCase();
+    const wait =
+      triesPerAddress.hit(address(c)) ??
+      triesPerAccount.hit(`${address(c)} ${email}`);
+    if (wait) return slowDown(c, wait);
+    const user = one<User & { password_hash: string | null }>(
+      'SELECT * FROM users WHERE email = ?',
+      email,
+    );
+    if (
+      !(await verifyPassword(body.password, user?.password_hash ?? null)) ||
+      !user
+    )
+      return c.json({ error: 'Wrong email or password.' }, 401);
+    return c.json(startSession(user));
+  });
+  /** Uses an invitation or reset link: sets the password, ends other sessions and signs in. */
+  app.post('/auth/set-password', async (c) => {
+    const wait = triesPerAddress.hit(address(c));
+    if (wait) return slowDown(c, wait);
+    const body = z
+      .object({ token: z.string().min(20).max(200), password: passwordSchema })
+      .parse(await c.req.json());
+    const user = one<User>(
+      'SELECT u.* FROM invites i JOIN users u ON u.id = i.user_id WHERE i.token_hash = ? AND i.expires_at > ?',
+      secretHash(body.token),
+      now(),
+    );
+    if (!user)
+      return c.json(
+        {
+          error:
+            'This link was already used or has expired. Ask for a new one.',
+        },
+        410,
+      );
+    const hash = await hashPassword(body.password);
+    // Taken only now: of two requests with one link, the slower finds it gone.
+    const used = run(
+      'DELETE FROM invites WHERE token_hash = ?',
+      secretHash(body.token),
+    );
+    if (!used.changes)
+      return c.json({ error: 'This link was already used.' }, 410);
+    run('UPDATE users SET password_hash = ? WHERE id = ?', hash, user.id);
+    run('DELETE FROM sessions WHERE user_id = ?', user.id);
+    return c.json(startSession(user));
+  });
+  app.post('/auth/logout', auth, (c) => {
+    const token = c.req.header('Authorization')!.replace(/^Bearer /, '');
+    run('DELETE FROM sessions WHERE token = ?', secretHash(token));
+    return c.json({ ok: true });
+  });
   app.post('/auth/dev-login', async (c) => {
     if (options.devAuth === false)
       return c.json({ error: 'Development sign-in is disabled' }, 403);
@@ -306,14 +466,7 @@ export function createApp(
       email.toLowerCase(),
     );
     if (!user) return c.json({ error: 'No account for that email' }, 404);
-    const token = randomBytes(24).toString('hex');
-    run(
-      'INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)',
-      token,
-      user.id,
-      now(),
-    );
-    return c.json({ token, user });
+    return c.json(startSession(user));
   });
   app.get('/me', auth, (c) => {
     const u = c.get('user');
@@ -371,7 +524,20 @@ export function createApp(
       user.org_id,
       user.created_at,
     );
-    return c.json(user, 201);
+    return c.json({ ...user, invite: createInvite(db, user.id) }, 201);
+  });
+  /** A new link for someone who lost theirs or forgot their password. */
+  app.post('/orgs/:id/users/:userId/invite', auth, (c) => {
+    const orgId = param(c, 'id');
+    if (!canManage(c.get('user'), orgId))
+      return c.json({ error: 'Only owners can send links' }, 403);
+    const target = one<{ id: string }>(
+      'SELECT id FROM users WHERE id = ? AND org_id = ?',
+      param(c, 'userId'),
+      orgId,
+    );
+    if (!target) return c.json({ error: 'Not found' }, 404);
+    return c.json({ invite: createInvite(db, target.id) }, 201);
   });
   app.delete('/orgs/:id/users/:userId', auth, (c) => {
     const u = c.get('user');
@@ -393,6 +559,8 @@ export function createApp(
     if (target.role === 'owner' && owners <= 1)
       return c.json({ error: 'An organisation keeps at least one owner' }, 409);
     run('DELETE FROM sessions WHERE user_id = ?', target.id);
+    run('DELETE FROM invites WHERE user_id = ?', target.id);
+    run('DELETE FROM setup_access WHERE created_by = ?', target.id);
     run('DELETE FROM users WHERE id = ?', target.id);
     return c.json({ removed: target.id });
   });
@@ -896,6 +1064,46 @@ export function createApp(
     }
     return c.json({ published: draft.number, validation });
   });
+  // ---------- phones that set up beacons on site ----------
+  // Studio shows a short code; typing it in the visitor app gives that phone the right to place and
+  // calibrate this venue's beacons, and nothing else.
+  app.post('/venues/:id/setup-codes', auth, (c) => {
+    const v = venueFor(c, param(c, 'id'));
+    if (!v) return c.json({ error: 'Not found' }, 404);
+    const code = newSetupCode();
+    const expiresAt = from(SETUP_CODE_MINUTES * 60_000);
+    run(
+      'DELETE FROM setup_access WHERE venue_id = ? AND token_hash IS NULL',
+      v.id,
+    );
+    run(
+      'INSERT INTO setup_access (id, venue_id, created_by, created_at, code_hash, code_expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+      id('set'),
+      v.id,
+      c.get('user').id,
+      now(),
+      secretHash(code),
+      expiresAt,
+    );
+    return c.json({ code, expiresAt }, 201);
+  });
+  app.get('/venues/:id/setup-access', auth, (c) => {
+    const v = venueFor(c, param(c, 'id'));
+    if (!v) return c.json({ error: 'Not found' }, 404);
+    return c.json({
+      phones: one<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM setup_access WHERE venue_id = ? AND token_hash IS NOT NULL AND expires_at > ?',
+        v.id,
+        now(),
+      )!.n,
+    });
+  });
+  app.delete('/venues/:id/setup-access', auth, (c) => {
+    const v = venueFor(c, param(c, 'id'));
+    if (!v) return c.json({ error: 'Not found' }, 404);
+    run('DELETE FROM setup_access WHERE venue_id = ?', v.id);
+    return c.json({ ok: true });
+  });
   app.get('/venues/:id/versions', auth, (c) => {
     const v = venueFor(c, param(c, 'id'));
     if (!v) return c.json({ error: 'Not found' }, 404);
@@ -1136,7 +1344,14 @@ export function createApp(
       .array(eventSchema)
       .max(100)
       .parse(await c.req.json());
-    for (const e of events)
+    const served = new Set(
+      [...new Set(events.map((e) => e.venueId))].filter((venueId) => {
+        const v = layoutVenue(venueId);
+        return v && visible(v);
+      }),
+    );
+    const accepted = events.filter((e) => served.has(e.venueId));
+    for (const e of accepted)
       run(
         'INSERT INTO events (venue_id, type, place_id, query, session, at) VALUES (?, ?, ?, ?, ?, ?)',
         e.venueId,
@@ -1146,7 +1361,7 @@ export function createApp(
         e.session,
         e.at ?? now(),
       );
-    return c.json({ stored: events.length });
+    return c.json({ stored: accepted.length });
   });
   app.post('/public/beacon-reports', async (c) => {
     const reports = z
@@ -1193,9 +1408,51 @@ export function createApp(
     return c.json({ stored: accepted.length });
   });
 
+  /** Whether this phone may change the venue's beacons: any phone on a private LAN venue, else one
+   * that was given a setup code in TURN Studio. */
+  const maySetUp = (c: Context, venueId: string, visibility: string) => {
+    if (visibility === 'private-lan') return true;
+    const token = c.req.header('X-TURN-Setup');
+    return Boolean(
+      token &&
+      one(
+        'SELECT id FROM setup_access WHERE token_hash = ? AND venue_id = ? AND expires_at > ?',
+        secretHash(token),
+        venueId,
+        now(),
+      ),
+    );
+  };
+  const setupTries = new RateLimiter(10, 15 * 60_000);
+  app.post('/public/setup', async (c) => {
+    const wait = setupTries.hit(address(c));
+    if (wait) return slowDown(c, wait);
+    const { code } = z
+      .object({ code: z.string().min(4).max(20) })
+      .parse(await c.req.json());
+    const typed = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const token = newSecret();
+    const expiresAt = from(SETUP_ACCESS_DAYS * DAY);
+    const access = one<{ venue_id: string }>(
+      'UPDATE setup_access SET token_hash = ?, expires_at = ?, code_hash = NULL WHERE code_hash = ? AND code_expires_at > ? RETURNING venue_id',
+      secretHash(token),
+      expiresAt,
+      secretHash(typed),
+      now(),
+    );
+    if (!access)
+      return c.json(
+        {
+          error:
+            'That code is wrong or has expired. Get a new one in TURN Studio.',
+        },
+        404,
+      );
+    return c.json({ token, venueId: access.venue_id, expiresAt });
+  });
+
   // A venue's beacon setup made with phones (visitor app → Beacons): placements and 1 m
-  // calibrations shared by every phone. Phones may write it only for private LAN venues (a home or
-  // test site served on the local network); public venues are set up in TURN Studio.
+  // calibrations shared by every phone. Who may write it: see `maySetUp`.
   const placementSchema = z.object({
     tag: z.string().regex(/^[A-Za-z0-9]{1,12}$/),
     floorId: z.string().max(80).optional(),
@@ -1239,9 +1496,9 @@ export function createApp(
   app.put('/public/venues/:id/beacon-layout', async (c) => {
     const v = layoutVenue(param(c, 'id'));
     if (!v || !visible(v)) return c.json({ error: 'Not found' }, 404);
-    if (v.visibility !== 'private-lan')
+    if (!maySetUp(c, param(c, 'id'), v.visibility))
       return c.json(
-        { error: 'Set up beacons for public venues in TURN Studio.' },
+        { error: 'This phone needs a setup code from TURN Studio.' },
         403,
       );
     const layout = layoutSchema.parse(await c.req.json());
@@ -1302,9 +1559,9 @@ export function createApp(
   app.post('/public/venues/:id/beacon-survey', async (c) => {
     const v = layoutVenue(param(c, 'id'));
     if (!v || !visible(v)) return c.json({ error: 'Not found' }, 404);
-    if (v.visibility !== 'private-lan')
+    if (!maySetUp(c, param(c, 'id'), v.visibility))
       return c.json(
-        { error: 'Surveys are kept for private LAN venues only.' },
+        { error: 'This phone needs a setup code from TURN Studio.' },
         403,
       );
     const s = surveySchema.parse(await c.req.json());
@@ -1565,7 +1822,11 @@ export function createApp(
     );
     return c.json({ ok: true });
   });
-  app.get('/client-errors', auth, (c) => c.json(clientErrors));
+  app.get('/client-errors', auth, (c) =>
+    c.get('user').role === 'staff'
+      ? c.json(clientErrors)
+      : c.json({ error: 'TURN staff only' }, 403),
+  );
 
   return app;
 }

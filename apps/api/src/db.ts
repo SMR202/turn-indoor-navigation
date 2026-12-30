@@ -13,10 +13,23 @@ export function openDb(path = ':memory:') {
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
       role TEXT NOT NULL CHECK (role IN ('staff','owner','editor')),
-      org_id TEXT REFERENCES orgs(id), created_at TEXT NOT NULL
+      org_id TEXT REFERENCES orgs(id), created_at TEXT NOT NULL, password_hash TEXT
     );
+    -- token: SHA-256 of the session token, so a copied database signs nobody in.
     CREATE TABLE IF NOT EXISTS sessions (
-      token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+      token TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+      expires_at TEXT
+    );
+    -- One-time links to choose a password: for a new person, or after a forgotten one.
+    CREATE TABLE IF NOT EXISTS invites (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+      expires_at TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    -- Phones allowed to set up one venue's beacons: a short code, exchanged once for a token.
+    CREATE TABLE IF NOT EXISTS setup_access (
+      id TEXT PRIMARY KEY, venue_id TEXT NOT NULL REFERENCES venues(id), created_by TEXT,
+      created_at TEXT NOT NULL, code_hash TEXT, code_expires_at TEXT NOT NULL,
+      token_hash TEXT, expires_at TEXT
     );
     CREATE TABLE IF NOT EXISTS venues (
       id TEXT PRIMARY KEY, org_id TEXT NOT NULL REFERENCES orgs(id), name TEXT NOT NULL,
@@ -58,6 +71,18 @@ export function openDb(path = ':memory:') {
       id INTEGER PRIMARY KEY AUTOINCREMENT, venue_id TEXT NOT NULL, summary TEXT NOT NULL, at TEXT NOT NULL
     );
   `);
+  // Databases made before passwords (2026-12-30). Old sessions kept their token as it is and never
+  // ended: they carry no end date, so they are not accepted and everyone signs in once more.
+  const columns = (table: string) =>
+    new Set(
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+      ).map((c) => c.name),
+    );
+  if (!columns('users').has('password_hash'))
+    db.exec('ALTER TABLE users ADD COLUMN password_hash TEXT');
+  if (!columns('sessions').has('expires_at'))
+    db.exec('ALTER TABLE sessions ADD COLUMN expires_at TEXT');
   return db;
 }
 export type Db = ReturnType<typeof openDb>;
