@@ -39,7 +39,12 @@ export function Sheet({
     y.value = withSpring(offset(index), motion.spring.sheet);
   }, [index, snaps.join(',')]);
   const offsets = snaps.map((_, i) => offset(i));
-  const config: Parameters<typeof usePanGesture>[0] = {
+  // A function, because the Worklets compiler refuses `{ ...config, enabled }` in the hook call (or
+  // behind a name) and then the whole app does not bundle.
+  const panConfig = (
+    enabled: boolean,
+  ): Parameters<typeof usePanGesture>[0] => ({
+    enabled,
     activeOffsetY: [-6, 6],
     onBegin: () => {
       'worklet';
@@ -69,13 +74,13 @@ export function Sheet({
       });
       scheduleOnRN(onIndex, best);
     },
-  };
+  });
   const atTop = index === snaps.length - 1;
   // A gesture object attaches to one detector, so the header and the body each get their own. At
   // the top the body's drag is switched off rather than its detector removed: removing it changed
   // the tree around the list, so React rebuilt the whole list (and lost its scroll) at that snap.
-  const pan = usePanGesture(config);
-  const bodyPan = usePanGesture({ ...config, enabled: !atTop });
+  const pan = usePanGesture(panConfig(true));
+  const bodyPan = usePanGesture(panConfig(!atTop));
   const a = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }] }));
   const body = (
     <ScrollView
