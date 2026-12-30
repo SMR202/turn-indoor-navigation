@@ -1,4 +1,16 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { withGradleProperties } from 'expo/config-plugins';
+
+/** Release builds of this app run out of memory with the 2 GB that new projects give Gradle. */
+const withGradleMemory = (config: ExpoConfig) =>
+  withGradleProperties(config, (c) => {
+    const key = 'org.gradle.jvmargs';
+    c.modResults = [
+      ...c.modResults.filter((p) => p.type !== 'property' || p.key !== key),
+      { type: 'property', key, value: '-Xmx5g -XX:MaxMetaspaceSize=1g' },
+    ];
+    return c;
+  });
 
 /**
  * app.json is the development app. TURN_APP_VARIANT=production makes the app for the stores: its
@@ -16,7 +28,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
   const id = process.env.TURN_APP_ID ?? 'com.turnindoor.app';
   const host = new URL(server).host;
   const projectId = process.env.EAS_PROJECT_ID;
-  return {
+  return withGradleMemory({
     ...base,
     version: process.env.TURN_APP_VERSION ?? base.version,
     ios: {
@@ -38,5 +50,5 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ],
     },
     ...(projectId ? { extra: { ...base.extra, eas: { projectId } } } : {}),
-  };
+  });
 };
