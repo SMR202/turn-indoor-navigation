@@ -9,6 +9,7 @@ on:
       - apps/navigator/**
       - apps/mobile/modules/**
       - packages/**
+      - scripts/android-smoke.sh
       - package-lock.json
       - .github/workflows/android-release.yml
 permissions:
