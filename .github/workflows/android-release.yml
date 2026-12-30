@@ -1,0 +1,77 @@
+name: Android visitor app
+# Builds the visitor app the way a store build is made (release, no dev server), starts it on an
+# emulator and keeps the APK. It is signed with the template's debug key, so it can be installed for
+# tests but not uploaded to Google Play: `eas build` makes the store build (docs/DEPLOYMENT.md).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/navigator/**
+      - apps/mobile/modules/**
+      - packages/**
+      - scripts/android-smoke.sh
+      - package-lock.json
+      - .github/workflows/android-release.yml
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TURN_APP_VARIANT: production
+      # Set the repository variable TURN_PUBLIC_URL once the server is hosted.
+      EXPO_PUBLIC_TURN_API: ${{ vars.TURN_PUBLIC_URL || 'https://turn.invalid' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: npm ci
+      - name: Generate the native project
+        working-directory: apps/navigator
+        run: npx expo prebuild --platform android --no-install
+      - name: Build the release APK
+        working-directory: apps/navigator/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+      - name: Check what is inside
+        working-directory: apps/navigator/android/app/build/outputs/apk/release
+        run: |
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$TOOLS/aapt2" dump badging app-release.apk | grep -E "^package|targetSdk|uses-permission"
+          "$TOOLS/aapt2" dump badging app-release.apk | grep -q "targetSdkVersion:'36'"
+          # Without these the app cannot hear beacons or follow steps.
+          mkdir dex && unzip -q app-release.apk 'classes*.dex' -d dex
+          for m in TurnBleModule TurnMotionModule; do grep -aq "$m" dex/*.dex; done
+          rm -r dex
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turn-android-apk
+          path: apps/navigator/android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 14
+      - name: Let the emulator use hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Start the app on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          script: bash scripts/android-smoke.sh apps/navigator/android/app/build/outputs/apk/release/app-release.apk com.turnindoor.app
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: turn-android-screens
+          path: smoke/
+          retention-days: 14

@@ -142,7 +142,15 @@ function rng(seed: number) {
  * with clearly flagged SAMPLE analytics), and, when present on this computer, the private home venue
  * (visible on the LAN only, never public). Runs only when the database has no organisations.
  */
-export function seed(db: Db, options: { privateVenuePath?: string } = {}) {
+export function seed(
+  db: Db,
+  options: {
+    privateVenuePath?: string;
+    /** The demo accounts and sample analytics, for a development server (default on). */
+    accounts?: boolean;
+  } = {},
+) {
+  const accounts = options.accounts !== false;
   const count = (
     db.prepare('SELECT COUNT(*) AS n FROM orgs').get() as { n: number }
   ).n;
@@ -164,33 +172,35 @@ export function seed(db: Db, options: { privateVenuePath?: string } = {}) {
     'standard',
     t,
   );
-  run(
-    'INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)',
-    'usr_ops',
-    'ops@turn.local',
-    'TURN Operations',
-    'staff',
-    null,
-    t,
-  );
-  run(
-    'INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)',
-    'usr_owner',
-    'owner@harbour.demo',
-    'Amira Khan',
-    'owner',
-    'org_harbour',
-    t,
-  );
-  run(
-    'INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)',
-    'usr_editor',
-    'editor@harbour.demo',
-    'Leo Park',
-    'editor',
-    'org_harbour',
-    t,
-  );
+  if (accounts) {
+    run(
+      'INSERT INTO users (id, email, name, role, org_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'usr_ops',
+      'ops@turn.local',
+      'TURN Operations',
+      'staff',
+      null,
+      t,
+    );
+    run(
+      'INSERT INTO users (id, email, name, role, org_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'usr_owner',
+      'owner@harbour.demo',
+      'Amira Khan',
+      'owner',
+      'org_harbour',
+      t,
+    );
+    run(
+      'INSERT INTO users (id, email, name, role, org_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      'usr_editor',
+      'editor@harbour.demo',
+      'Leo Park',
+      'editor',
+      'org_harbour',
+      t,
+    );
+  }
 
   const content = {
     places: {
@@ -246,7 +256,7 @@ export function seed(db: Db, options: { privateVenuePath?: string } = {}) {
     t,
   );
   run(
-    "INSERT INTO versions (venue_id, number, status, package, content, notes, created_by, created_at, published_at) VALUES (?, 1, 'published', ?, ?, 'Initial map', 'usr_owner', ?, ?)",
+    "INSERT INTO versions (venue_id, number, status, package, content, notes, created_by, created_at, published_at) VALUES (?, 1, 'published', ?, ?, 'Initial map', NULL, ?, ?)",
     'turn-demo-centre',
     JSON.stringify(demoCentre),
     JSON.stringify(content),
@@ -254,6 +264,7 @@ export function seed(db: Db, options: { privateVenuePath?: string } = {}) {
     t,
   );
 
+  if (!accounts) return true;
   // SAMPLE analytics for the fictional venue only (flagged sample = 1 so the console labels them).
   const r = rng(42);
   const places = [
@@ -319,7 +330,7 @@ export function seed(db: Db, options: { privateVenuePath?: string } = {}) {
         t,
       );
       run(
-        'INSERT INTO users VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO users (id, email, name, role, org_id, created_at) VALUES (?, ?, ?, ?, ?, ?)',
         'usr_home',
         'home@turn.local',
         'Home owner',

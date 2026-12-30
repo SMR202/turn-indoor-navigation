@@ -4,6 +4,7 @@ import {
   FloorChangeDetector,
   pressureAltitude,
   shownFloor,
+  storeyHeight,
   type FloorChangeEvent,
 } from './floor';
 
@@ -63,6 +64,26 @@ function play(
   }
   return events;
 }
+
+describe('storey height from the map', () => {
+  it('takes the usual height, and nothing when the map has none or it is not believable', () => {
+    expect(
+      storeyHeight([
+        { level: 1, elevationMetres: 4.5 },
+        { level: 0, elevationMetres: 0 },
+        { level: 2, elevationMetres: 9 },
+        { level: -2, elevationMetres: -7 },
+      ]),
+    ).toBe(4.5);
+    expect(storeyHeight([{ level: 0 }, { level: 1 }])).toBeUndefined();
+    expect(
+      storeyHeight([
+        { level: 0, elevationMetres: 0 },
+        { level: 1, elevationMetres: 0 },
+      ]),
+    ).toBeUndefined();
+  });
+});
 
 describe('pressure to height', () => {
   it('is about 8.4 m per hPa near sea level', () => {
@@ -225,6 +246,17 @@ describe('floor belief', () => {
     b.confirmed('l2');
     expect(b.estimate()).toMatchObject({ floorId: 'l2' });
     expect(b.estimate().probability).toBeGreaterThan(0.95);
+  });
+
+  it('never changes floor because the walker waits at the stairs on the route', () => {
+    const b = new FloorBelief(floors, 'g', 0.92);
+    for (let s = 0; s < 600; s++) b.expected('l1');
+    expect(shownFloor('g', b.estimate())).toEqual({ floorId: 'g', ask: false });
+    // It still helps a real climb: a barometer change that alone is not clear enough gets there.
+    b.moved(1, 0.85);
+    expect(shownFloor('g', b.estimate())).toEqual({ floorId: 'g', ask: true });
+    b.expected('l1');
+    expect(shownFloor('g', b.estimate()).floorId).toBe('l1');
   });
 
   it('shows a new floor only when it is clearly more likely', () => {

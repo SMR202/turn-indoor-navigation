@@ -10,14 +10,15 @@ import {
 import { api, useApi, type Beacon, type BeaconHealth } from '../api';
 import { heardColor, MapCanvas } from '../map/MapCanvas';
 import { href } from '../router';
-import { Empty, fmt, Icon, useToast } from '../ui';
+import { Field, Empty, fmt, Icon, useToast } from '../ui';
 import { InstallSheet } from './InstallSheet';
+import { SetupPhones } from './SetupPhones';
 import { TargetPlanner } from './TargetPlanner';
 import type { VenueCtx } from './Venue';
 
 /** Path-loss presets: what the hardware is expected to transmit, measured at 1 m. */
 const hardware = {
-  commercial: { label: 'Beacon · +4 dBm', refRssi: -59 },
+  commercial: { label: 'Beacon, +4 dBm', refRssi: -59 },
   phone: { label: 'Phone as beacon', refRssi: -75 },
 } as const;
 
@@ -99,7 +100,7 @@ export function BeaconsTab({
         y: Number(s.y.toFixed(2)),
       })),
     ]);
-    toast(`Suggested ${plan.sites.length} sites — drag to adjust`);
+    toast(`Suggested ${plan.sites.length} sites. Drag to adjust`);
   };
   const save = async () => {
     // Uncalibrated beacons carry the hardware model's 1 m RSSI so phones can use them at once;
@@ -230,6 +231,7 @@ export function BeaconsTab({
         </div>
       </div>
       <div className="col" style={{ gap: 16 }}>
+        {venue.visibility === 'public' && <SetupPhones venueId={venue.id} />}
         <TargetPlanner
           input={input}
           refRssi={hardware[kind].refRssi}
@@ -264,24 +266,28 @@ export function BeaconsTab({
             Simulated coverage: log-distance path loss with 4 dB per wall. A
             planning aid, not a measurement.
           </p>
-          <div className="field" style={{ marginTop: 14 }}>
-            <label>Hardware</label>
+          <Field label="Hardware" style={{ marginTop: 14 }}>
             <div className="segmented">
               {(Object.keys(hardware) as (keyof typeof hardware)[]).map((k) => (
                 <button
                   key={k}
                   className={kind === k ? 'on' : ''}
+                  aria-pressed={kind === k}
                   onClick={() => setKind(k)}
                 >
                   {hardware[k].label}
                 </button>
               ))}
             </div>
-          </div>
-          <div className="field" style={{ marginTop: 14 }}>
-            <label>
-              Beacons: <b>{count}</b>
-            </label>
+          </Field>
+          <Field
+            label={
+              <>
+                Beacons: <b>{count}</b>
+              </>
+            }
+            style={{ marginTop: 14 }}
+          >
             <input
               type="range"
               min={2}
@@ -289,7 +295,7 @@ export function BeaconsTab({
               value={count}
               onChange={(e) => setCount(Number(e.target.value))}
             />
-          </div>
+          </Field>
           <div className="row" style={{ marginTop: 14 }}>
             <button className="btn primary" onClick={suggest}>
               <Icon name="beacon" size={15} /> Suggest sites
@@ -356,7 +362,7 @@ export function BeaconsTab({
             <h2>Beacons</h2>
             <div className="row" style={{ gap: 10 }}>
               <span className="subtle">
-                {here.length} on this floor · {beacons.length} total
+                {here.length} on this floor, {beacons.length} total
               </span>
               <button
                 className="btn sm"
@@ -417,13 +423,13 @@ export function BeaconsTab({
                   </div>
                   <div className="subtle" style={{ fontSize: 12.5 }}>
                     {h?.lastSeen
-                      ? `Last heard ${fmt.ago(h.lastSeen)} · ${h.reports24h} reports/24 h${h.medianRssi24h != null ? ` · median ${h.medianRssi24h} dBm` : ''}${h.battery != null ? ` · battery ${h.battery}%` : ''}`
+                      ? `Last heard ${fmt.ago(h.lastSeen)}, ${h.reports24h} reports/24 h${h.medianRssi24h != null ? `, median ${h.medianRssi24h} dBm` : ''}${h.battery != null ? `, battery ${h.battery}%` : ''}`
                       : 'No reports yet'}{' '}
-                    · ({b.x.toFixed(1)}, {b.y.toFixed(1)})
+                    ({b.x.toFixed(1)}, {b.y.toFixed(1)})
                     {b.calibratedAt
-                      ? ' · calibrated'
+                      ? ', calibrated'
                       : b.referenceRssi !== undefined
-                        ? ` · model ${b.referenceRssi} dBm @1 m`
+                        ? `, model ${b.referenceRssi} dBm @1 m`
                         : ''}
                   </div>
                 </div>

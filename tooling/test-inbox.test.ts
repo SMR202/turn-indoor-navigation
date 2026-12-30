@@ -157,3 +157,77 @@ it('accepts assisted-navigation beacon traces on their own endpoint', async () =
     400,
   );
 });
+it('accepts walk logs with pressure and floor decisions, byte for byte', async () => {
+  const { directory, post } = await setup(undefined, '/ble-traces');
+  const trace = {
+    kind: 'ble-trace',
+    schemaVersion: 1,
+    sessionId: 'ble-trace-1764590400000-floor',
+    detectorRevision: 'ble-proximity-v1',
+    mode: 'assist',
+    startedAt: '2026-12-01T09:00:00.000Z',
+    platform: 'ios',
+    placements: {
+      schemaVersion: 1,
+      venueId: 'demo',
+      venueRevision: '1',
+      deviceProfile: 'venue-layout',
+      beacons: [],
+    },
+    config: {
+      windowSeconds: 2,
+      minSamples: 3,
+      nearDeltaDb: 8,
+      marginDb: 6,
+      holdSeconds: 1,
+      releaseDeltaDb: 14,
+    },
+    samples: [],
+    events: [],
+    droppedSamples: 0,
+    floorId: 'ground',
+    fused: [{ t: 0, x: 1, y: 1, sigma: 1.2, floorId: 'ground' }],
+    pressure: [
+      { t: 0.5, pressureHPa: 950.21, stepping: false },
+      { t: 1, pressureHPa: 950.19, stepping: true },
+    ],
+    floorConfig: {
+      floorHeight: 3.6,
+      threshold: 0.6,
+      quietSpeed: 0.06,
+      settleSeconds: 2.5,
+      minRiseSeconds: 1.2,
+      driftSeconds: 60,
+      staleSeconds: 25,
+    },
+    floorEvents: [
+      {
+        t: 1,
+        kind: 'barometer',
+        floorId: 'level-1',
+        floors: 1,
+        deltaMetres: 3.5,
+        via: 'stairs',
+        confidence: 0.95,
+        switched: true,
+      },
+    ],
+  };
+  const body = JSON.stringify(trace);
+  const response = await post(body);
+  expect(response.status).toBe(200);
+  const name = `${createHash('sha256').update(body).digest('hex')}.json`;
+  expect(await readdir(directory)).toEqual([name]);
+  expect(await readFile(join(directory, name), 'utf8')).toBe(body);
+  // A floor decision of an unknown kind is not a TURN walk log.
+  expect(
+    (
+      await post(
+        JSON.stringify({
+          ...trace,
+          floorEvents: [{ t: 1, kind: 'guess', floorId: 'x' }],
+        }),
+      )
+    ).status,
+  ).toBe(400);
+});

@@ -7,6 +7,8 @@ import {
   NavigationEngine,
   type BeaconPlacement,
   type BleTraceRecord,
+  type FloorChangeConfig,
+  type FloorLogEvent,
 } from '@turn/positioning-core';
 import type { VenuePackage } from '@turn/venue-model';
 import {
@@ -22,6 +24,7 @@ import {
   type TrackerEstimate,
 } from './assisted-tracker';
 import { bleBuildAvailable } from './ble';
+import { TimingRing, type TimingSummary } from './performance';
 import type { DeviceProfile } from './device-profile';
 import { waitForForeground } from './sensors/foreground';
 import { watchMagneticField } from './sensors/magnetometer';
@@ -160,6 +163,9 @@ export class LivePositioning {
   private route: P[] | null = null;
   private lastYaw: number | null = null;
   private facing: LiveStart['facing'] = 'route';
+  private floorConfig: FloorChangeConfig | null = null;
+  /** How long each motion event took to handle (step, filter update, listeners), in ms. */
+  private readonly work = new TimingRing(600);
 
   constructor(private readonly options: LiveOptions) {}
   private get stepLength() {
@@ -231,6 +237,8 @@ export class LivePositioning {
         : null,
       platform: Platform.OS === 'ios' ? 'ios' : 'android',
       save: this.options.save,
+      // A walk without beacons still leaves a log (walking, fused path, pressure) when saving.
+      venue: { venueId: venue.venueId, venueRevision: venue.revision },
       otherFloors: this.options.otherFloorBeacons,
       // iPhones range iBeacons about once a second: a longer window, two packets are enough.
       assist: {
@@ -253,6 +261,7 @@ export class LivePositioning {
       },
     });
     this.tracker = tracker;
+    if (this.floorConfig) tracker.recordFloorConfig(this.floorConfig);
     tracker.subscribe((e) => {
       if (!e || token !== this.generation) return;
       this.set({
@@ -326,49 +335,58 @@ export class LivePositioning {
     const settled = new SettledStart();
     const abort = new AbortController();
     this.abort = abort;
+    type MotionEvent = Parameters<Parameters<typeof startMotionSource>[1]>[0];
+    const handle = (event: MotionEvent) => {
+      if (event.type === 'attitude') this.lastYaw = event.yawRad;
+      const north = how.northOffset;
+      const s = settled.consume(
+        event,
+        facing === 'compass' && north !== undefined
+          ? (yaw) => wrap(north + yaw)
+          : headingRad,
+      );
+      if (s.alignment) engine.consume(s.alignment);
+      const next = engine.consume(event);
+      if (next.stopped) {
+        this.set({ phase: 'stopped', message: next.message });
+        this.stopSensors();
+        return;
+      }
+      if (next.pose && next.steps !== this.lastStepCount) {
+        this.lastStepCount = next.steps;
+        tracker.walk(next.pose.position.x, next.pose.position.y);
+      }
+      const phase: LivePhase = s.remaining > 0 ? 'settling' : 'tracking';
+      if (
+        phase !== this.state.phase ||
+        s.remaining !== this.state.settling ||
+        next.steps !== this.state.steps
+      )
+        this.set({
+          phase,
+          settling: s.remaining,
+          steps: next.steps,
+          message:
+            phase === 'settling'
+              ? facing === 'chosen'
+                ? 'Hold the phone in front of you, facing the way you marked.'
+                : facing === 'route'
+                  ? 'Hold the phone in front of you and face along the blue line.'
+                  : 'Hold the phone in front of you for a moment.'
+              : (next.warning ?? ''),
+        });
+    };
     try {
       const cleanup = await startMotionSource(
         sessionId,
         (event) => {
           if (token !== this.generation) return;
-          if (event.type === 'attitude') this.lastYaw = event.yawRad;
-          const north = how.northOffset;
-          const s = settled.consume(
-            event,
-            facing === 'compass' && north !== undefined
-              ? (yaw) => wrap(north + yaw)
-              : headingRad,
-          );
-          if (s.alignment) engine.consume(s.alignment);
-          const next = engine.consume(event);
-          if (next.stopped) {
-            this.set({ phase: 'stopped', message: next.message });
-            this.stopSensors();
-            return;
+          const began = performance.now();
+          try {
+            handle(event);
+          } finally {
+            this.work.add(performance.now() - began);
           }
-          if (next.pose && next.steps !== this.lastStepCount) {
-            this.lastStepCount = next.steps;
-            tracker.walk(next.pose.position.x, next.pose.position.y);
-          }
-          const phase: LivePhase = s.remaining > 0 ? 'settling' : 'tracking';
-          if (
-            phase !== this.state.phase ||
-            s.remaining !== this.state.settling ||
-            next.steps !== this.state.steps
-          )
-            this.set({
-              phase,
-              settling: s.remaining,
-              steps: next.steps,
-              message:
-                phase === 'settling'
-                  ? facing === 'chosen'
-                    ? 'Hold the phone in front of you, facing the way you marked.'
-                    : facing === 'route'
-                      ? 'Hold the phone in front of you and face along the blue line.'
-                      : 'Hold the phone in front of you for a moment.'
-                  : (next.warning ?? ''),
-            });
         },
         (message) => {
           if (token !== this.generation) return;
@@ -391,6 +409,15 @@ export class LivePositioning {
       }
       throw e;
     }
+  }
+
+  /**
+   * How long the phone took to handle each motion event lately (the step detector, the
+   * positioning filter and everything listening to it), so a slow phone can be compared with a
+   * fast one. Null before any event.
+   */
+  workTiming(): TimingSummary | null {
+    return this.work.summary();
   }
 
   /**
@@ -457,6 +484,27 @@ export class LivePositioning {
   /** Beacons in the layout and when this phone last heard them (empty without a beacon stream). */
   beaconHealth(): BeaconHealth[] {
     return this.tracker?.health() ?? [];
+  }
+
+  /**
+   * Floor sensing for this walk's log (Plan 006): the floor detector's settings, each barometer
+   * sample it received (`t` = `performance.now() / 1000`, as `watchPressure` reports) and each floor
+   * decision. Ignored while live position is not running.
+   */
+  recordFloorConfig(config: FloorChangeConfig) {
+    // Kept for the logs of later starts (after the background, a new beacon layout).
+    this.floorConfig = { ...config };
+    this.tracker?.recordFloorConfig(config);
+  }
+  recordPressure(sample: {
+    t: number;
+    pressureHPa: number;
+    stepping?: boolean;
+  }) {
+    this.tracker?.recordPressure(sample);
+  }
+  recordFloorEvent(event: Omit<FloorLogEvent, 't'> & { t?: number }) {
+    this.tracker?.recordFloorEvent(event);
   }
 
   /** A trusted correction: the user scanned a marker or confirmed where they are. */

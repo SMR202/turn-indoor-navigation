@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   api,
+  ApiError,
   hasToken,
   loadServerInfo,
+  serverInfo,
   setToken,
   useApi,
   type Org,
@@ -11,33 +13,48 @@ import {
 } from './api';
 import { HomePage } from './pages/Home';
 import { OpsPage, OrgsPage } from './pages/Ops';
-import { SignIn } from './pages/SignIn';
+import { ChoosePassword, SignIn } from './pages/SignIn';
 import { TeamPage } from './pages/Team';
 import { VenuePage } from './pages/Venue';
-import { href, useRoute, type VenueTab } from './router';
+import { go, href, useRoute, type VenueTab } from './router';
 import { SessionCtx, isStaff, useSession, type Session } from './session';
 import { Icon, Mark, ToastProvider } from './ui';
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [checking, setChecking] = useState(hasToken());
+  const [checking, setChecking] = useState(true);
+  const route = useRoute();
   const signOut = () => {
+    void api('/auth/logout', { body: {} }).catch(() => undefined);
     setToken(null);
     setSession(null);
   };
   const load = () =>
     loadServerInfo()
-      .then(() => api<{ user: User; orgs: Org[] }>('/me'))
-      .then((me) => setSession({ ...me, signOut }))
-      .catch(() => setToken(null))
+      .then(() => (hasToken() ? api<{ user: User; orgs: Org[] }>('/me') : null))
+      .then((me) => me && setSession({ ...me, signOut }))
+      .catch((e) => {
+        // Only a refused session is forgotten: a server that does not answer is no reason to.
+        if (e instanceof ApiError && e.status === 401) setToken(null);
+      })
       .finally(() => setChecking(false));
   useEffect(() => {
-    if (hasToken()) void load();
+    void load();
   }, []);
   if (checking) return <div className="empty">Loading…</div>;
   return (
     <ToastProvider>
-      {session ? (
+      {route.name === 'invite' ? (
+        <ChoosePassword
+          key={route.token}
+          token={route.token}
+          onSignedIn={(token) => {
+            setToken(token);
+            go(href.home);
+            void load();
+          }}
+        />
+      ) : session ? (
         <SessionCtx.Provider value={session}>
           <Shell />
         </SessionCtx.Provider>
@@ -70,6 +87,24 @@ function Shell() {
   const venues = useApi<VenueSummary[]>('/venues');
   const main = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
+  const place =
+    route.name === 'venue'
+      ? [
+          venueTabs.find((t) => t.tab === route.tab)?.label,
+          venues.data?.find((v) => v.id === route.id)?.name,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : {
+          home: 'Venues',
+          team: 'Team',
+          ops: 'Pipeline',
+          orgs: 'Organisations',
+          invite: 'Invitation',
+        }[route.name];
+  useEffect(() => {
+    document.title = `${place} | TURN Studio`;
+  }, [place]);
   useEffect(() => {
     main.current?.scrollTo({ top: 0 });
   }, [route.name, route.name === 'venue' ? route.id : '']);
@@ -79,12 +114,22 @@ function Shell() {
   return (
     <div className="app">
       <aside className="sidebar">
+        <a
+          className="skip"
+          href="#main"
+          onClick={(e) => {
+            e.preventDefault();
+            main.current?.focus();
+          }}
+        >
+          Skip to content
+        </a>
         <div className="brand">
           <Mark size={28} />
           <b>TURN</b>
           <span>{staff ? 'Ops' : 'Studio'}</span>
         </div>
-        <nav className="nav">
+        <nav className="nav" aria-label="Studio">
           <div className="eyebrow nav-group">Studio</div>
           <a href={href.home} className={route.name === 'home' ? 'active' : ''}>
             <Icon name="building" size={17} /> Venues
@@ -95,11 +140,7 @@ function Shell() {
               <a
                 href={href.venue(v.id)}
                 className={
-                  route.name === 'venue' &&
-                  route.id === v.id &&
-                  route.tab === 'overview'
-                    ? 'active'
-                    : ''
+                  route.name === 'venue' && route.id === v.id ? 'active' : ''
                 }
                 style={{ paddingLeft: 18 }}
               >
@@ -126,19 +167,6 @@ function Shell() {
                   {v.name}
                 </span>
               </a>
-              {route.name === 'venue' && route.id === v.id && (
-                <div className="nav-venue">
-                  {venueTabs.slice(1).map((t) => (
-                    <a
-                      key={t.tab}
-                      href={href.venue(v.id, t.tab)}
-                      className={route.tab === t.tab ? 'active' : ''}
-                    >
-                      <Icon name={t.icon} size={15} /> {t.label}
-                    </a>
-                  ))}
-                </div>
-              )}
             </div>
           ))}
           <a href={href.team} className={route.name === 'team' ? 'active' : ''}>
@@ -183,13 +211,14 @@ function Shell() {
             <div className="subtle" style={{ fontSize: 12 }}>
               {session.user.role === 'staff'
                 ? 'TURN staff'
-                : `${session.orgs[0]?.name ?? ''} · ${session.user.role}`}
+                : `${session.orgs[0]?.name ?? ''}, ${session.user.role}`}
             </div>
           </div>
           <button
             className="btn ghost sm"
             onClick={session.signOut}
             title="Sign out"
+            aria-label="Sign out"
           >
             <Icon name="back" size={15} />
           </button>
@@ -197,6 +226,8 @@ function Shell() {
       </aside>
       <main
         className="main"
+        id="main"
+        tabIndex={-1}
         ref={main}
         onScroll={(e) => setScrolled((e.target as HTMLElement).scrollTop > 4)}
       >
@@ -239,9 +270,11 @@ function Shell() {
             )}
           </div>
           <div style={{ marginLeft: 'auto' }} className="row">
-            <span className="badge">
-              <Icon name="lock" size={12} /> Development sign-in
-            </span>
+            {serverInfo.devAuth && (
+              <span className="badge">
+                <Icon name="lock" size={12} /> Development server
+              </span>
+            )}
           </div>
         </div>
         {route.name === 'home' && (

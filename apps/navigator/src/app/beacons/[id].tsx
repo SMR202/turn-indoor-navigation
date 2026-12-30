@@ -28,6 +28,7 @@ import {
   type LayoutBeacon,
   type NearbyDevice,
 } from '../../lib/beacons';
+import { useSetupAccess } from '../../lib/setup-access';
 import { VenueMap, type CameraCommand } from '../../map/VenueMap';
 import { shadow, useTheme } from '../../theme';
 
@@ -49,10 +50,17 @@ export default function BeaconsScreen() {
         }}
       >
         {state.status === 'loading' ? (
-          <ActivityIndicator color={c.accent} />
+          <>
+            <ActivityIndicator color={c.accentText} />
+            <T v="caption" color={c.textMuted}>
+              Opening beacon setup…
+            </T>
+          </>
         ) : (
           <T v="callout" color={c.danger}>
-            {state.message}
+            {state.status === 'moved'
+              ? 'This floor is now part of a building. Open the building to set up its beacons.'
+              : state.message}
           </T>
         )}
       </View>
@@ -66,11 +74,10 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const pkg = bundle.pkg;
-  const layout = useBeaconLayout(
-    bundle.summary.id,
-    bundle.content,
-    bundle.summary.private,
-  );
+  const setupAccess = useSetupAccess(bundle.summary.id);
+  /** Changes made here reach every phone, not only this one. */
+  const shared = bundle.summary.private || setupAccess;
+  const layout = useBeaconLayout(bundle.summary.id, bundle.content, shared);
   const nearby = useNearbyBeacons(true, true);
   const [showAll, setShowAll] = useState(false);
   const [sel, setSel] = useState<Selection | null>(null);
@@ -199,7 +206,7 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
         >
           <BeaconSurveyPanel
             venueId={bundle.summary.id}
-            shared={bundle.summary.private}
+            shared={shared}
             beacons={layout.beacons.filter((b) => b.floorId === surveyFloor)}
             listening={nearby.listening}
             snapshot={nearby.snapshot}
@@ -296,8 +303,8 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
               See all beacons on the map
             </T>
             <T v="caption" color={c.textMuted}>
-              {layout.sync === 'local' || !bundle.summary.private
-                ? 'Saved on this phone · shared beacon layouts for this venue are set up in TURN Studio'
+              {layout.sync === 'local' || !shared
+                ? 'Saved on this phone only · to share with everyone, enter a setup code in Settings'
                 : layout.sync === 'offline'
                   ? 'Saved on this phone · TURN server not reachable, will share later'
                   : layout.sync === 'syncing'
@@ -639,7 +646,7 @@ function Section({
         </T>
         {action && (
           <Tap onPress={action.onPress}>
-            <T v="caption" weight="600" color={c.accent}>
+            <T v="caption" weight="600" color={c.accentText}>
               {action.label}
             </T>
           </Tap>
@@ -962,7 +969,7 @@ function Detail({
               </>
             ) : (
               <>
-                <T v="display" color={c.accent}>
+                <T v="display" color={c.accentText}>
                   {String(Math.ceil(calibration.left))}
                 </T>
                 <T v="callout" weight="600" center>
@@ -999,7 +1006,7 @@ function Detail({
                     {rssi === null ? '' : '  dBm'}
                   </T>
                 </T>
-                <T v="callout" weight="600" color={c.accent}>
+                <T v="callout" weight="600" color={c.accentText}>
                   {words}
                 </T>
                 {rssi !== null && (

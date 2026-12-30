@@ -167,3 +167,99 @@ it('replays a recorded trace to the same events and validates the record', () =>
     }).success,
   ).toBe(false);
 });
+
+it('accepts walk logs with pressure and floor decisions, and older logs without them', () => {
+  const old: BleTraceRecord = {
+    kind: 'ble-trace',
+    schemaVersion: 1,
+    sessionId: 'ble-trace-2',
+    detectorRevision: 'ble-proximity-v1',
+    mode: 'assist',
+    startedAt: '2026-10-16T00:00:00.000Z',
+    platform: 'ios',
+    placements: {
+      schemaVersion: 1,
+      venueId: 'v',
+      venueRevision: '1',
+      deviceProfile: 'venue-layout',
+      beacons: [],
+    },
+    config: {
+      windowSeconds: 2,
+      minSamples: 3,
+      nearDeltaDb: 8,
+      marginDb: 6,
+      holdSeconds: 1,
+      releaseDeltaDb: 14,
+    },
+    samples: [],
+    events: [],
+    droppedSamples: 0,
+    pdr: [{ t: 1, x: 1, y: 1 }],
+    fused: [{ t: 1, x: 1, y: 1.2, sigma: 0.9 }],
+  };
+  // A log written before floors were logged (no floor fields at all) still validates.
+  expect(bleTraceRecordSchema.safeParse(old).success).toBe(true);
+  const withFloors: BleTraceRecord = {
+    ...old,
+    floorId: 'ground',
+    pdr: [{ t: 1, x: 1, y: 1, floorId: 'ground' }],
+    fused: [{ t: 1, x: 1, y: 1.2, sigma: 0.9, floorId: 'ground' }],
+    landmarks: [{ t: 2, id: 'stairs', x: 3, y: 4, floorId: 'ground' }],
+    pressure: [
+      { t: 0.5, pressureHPa: 950.12, stepping: false },
+      { t: 1, pressureHPa: 950.1 },
+      { t: 1.5, pressureHPa: 950.08, stepping: true },
+    ],
+    floorConfig: {
+      floorHeight: 3.6,
+      threshold: 0.6,
+      quietSpeed: 0.06,
+      settleSeconds: 2.5,
+      minRiseSeconds: 1.2,
+      driftSeconds: 60,
+      staleSeconds: 25,
+    },
+    floorEvents: [
+      { t: 1, kind: 'route', floorId: 'level-1', probability: 0.05 },
+      {
+        t: 1.5,
+        kind: 'barometer',
+        floorId: 'level-1',
+        floors: 1,
+        deltaMetres: 3.5,
+        durationSeconds: 14,
+        via: 'stairs',
+        confidence: 0.97,
+        probability: 0.86,
+        switched: true,
+      },
+      { t: 1.5, kind: 'beacons', floorId: 'level-1', probability: 0.9 },
+      { t: 9, kind: 'confirmed', floorId: 'level-1', probability: 0.97 },
+    ],
+  };
+  const parsed = bleTraceRecordSchema.safeParse(withFloors);
+  expect(parsed.success).toBe(true);
+  // Nothing recorded is stripped on the way through validation (the phone saves the parsed copy).
+  expect(parsed.data).toEqual(withFloors);
+  const invalid = (patch: Partial<BleTraceRecord>) =>
+    bleTraceRecordSchema.safeParse({ ...withFloors, ...patch }).success;
+  expect(invalid({ pressure: [...withFloors.pressure!].reverse() })).toBe(
+    false,
+  );
+  expect(invalid({ floorEvents: [...withFloors.floorEvents!].reverse() })).toBe(
+    false,
+  );
+  expect(invalid({ pressure: [{ t: 0, pressureHPa: 12 }] })).toBe(false);
+  expect(
+    invalid({
+      floorEvents: [{ t: 0, kind: 'barometer', floorId: 'x', floors: 0.5 }],
+    }),
+  ).toBe(false);
+  expect(
+    bleTraceRecordSchema.safeParse({
+      ...withFloors,
+      floorEvents: [{ t: 0, kind: 'guess', floorId: 'x' }],
+    }).success,
+  ).toBe(false);
+});

@@ -1,6 +1,14 @@
 # backend-admin workstream
 
-Last meaningful update: 2026-11-14 (offers, failed searches, drawing editor)
+Last meaningful update: 2026-12-30 (hosted server)
+
+## Hosted server — 2026-12-30 ([ADR-0021](../../../decisions/0021-one-hosted-server.md), [deployment](../../DEPLOYMENT.md))
+
+IMPLEMENTED: `config.ts` (settings, unsafe ones refused), `passwords.ts`, `limits.ts`, `site.ts` (Studio, visitor app, privacy, app links), `upkeep.ts` (daily backup, retention, first account). Studio: password sign-in, invitation links in Team, setup codes in Beacons, import of a TURN-Mapper `venue.package.json`, QR codes as web links. `npm run build:server` writes `dist/server`; `Dockerfile` and `fly.toml` host it. `npm run platform` still gives the development server with demo accounts.
+
+Validation: `production.test.ts`, and the path from invitation to a published venue in a headless browser. Not hosted yet.
+
+Next: deploy once the owner has chosen the account and domain; then copy backups to a second place.
 
 ## Offers and Studio additions — 2026-11-14 ([Plan 005](../../../plans/active/005-turn-masterplan-excellence.md))
 

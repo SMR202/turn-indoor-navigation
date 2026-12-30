@@ -36,6 +36,9 @@ export function T({
   children,
   lines,
   center,
+  heading,
+  fixed,
+  digits,
 }: {
   v?: Variant;
   color?: string;
@@ -44,12 +47,21 @@ export function T({
   children: ReactNode;
   lines?: number;
   center?: boolean;
+  /** Screen readers can jump to it. */
+  heading?: boolean;
+  /** Inside a control of a set size: grows only a little with the system's text size. */
+  fixed?: boolean;
+  /** Numbers that count down keep their width instead of twitching. */
+  digits?: boolean;
 }) {
   const { c } = useTheme();
   const s = typeScale[v];
   return (
     <Text
       numberOfLines={lines}
+      accessibilityRole={heading ? 'header' : undefined}
+      // Large type grows less than small type, as the system's own does.
+      maxFontSizeMultiplier={fixed ? 1.2 : s.size >= 20 ? 1.5 : 2}
       style={[
         {
           fontFamily: weightFont[weight ?? s.weight],
@@ -58,6 +70,7 @@ export function T({
           letterSpacing: s.tracking,
           color: color ?? c.text,
           textAlign: center ? 'center' : undefined,
+          ...(digits ? { fontVariant: ['tabular-nums' as const] } : null),
         },
         style,
       ]}
@@ -69,7 +82,7 @@ export function T({
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
-/** Pressable that gives a soft spring "press-in" so every control feels physical. */
+/** Pressable that gives under the finger at once, so every control answers before it acts. */
 export function Tap({
   style,
   scaleTo = 0.97,
@@ -84,6 +97,7 @@ export function Tap({
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
   return (
     <AnimatedPressable
+      accessibilityRole="button"
       {...rest}
       onPressIn={(e) => {
         s.value = withSpring(scaleTo, motion.spring.pop);
@@ -135,7 +149,7 @@ export function Button({
         ? c.danger
         : kind === 'secondary'
           ? c.text
-          : c.accent;
+          : c.accentText;
   return (
     <Tap
       accessibilityRole="button"
@@ -144,7 +158,7 @@ export function Button({
       onPress={onPress}
       style={[
         {
-          height: size === 'lg' ? 52 : 42,
+          minHeight: size === 'lg' ? 52 : 44,
           paddingHorizontal: size === 'lg' ? 20 : 14,
           borderRadius: 999,
           backgroundColor: bg,
@@ -203,6 +217,11 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
+      accessibilityState={
+        active === undefined ? undefined : { selected: active }
+      }
+      // Smaller buttons still take a 44 pt finger.
+      hitSlop={size < 44 ? Math.ceil((44 - size) / 2) : undefined}
       scaleTo={0.92}
       style={[
         {
@@ -255,7 +274,7 @@ export function Chip({
       }}
       style={[
         {
-          height: 36,
+          minHeight: 36,
           paddingHorizontal: 13,
           borderRadius: 999,
           flexDirection: 'row',

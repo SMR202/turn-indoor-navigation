@@ -1,6 +1,8 @@
-// Runs a phone demo from this computer: the TURN API (port 8090) and the visitor app's
-// production-mode server (port 8081) for the installed TURN development build. Both phone bundles
-// are built before the launch QR is shown, so the first scan opens in seconds. Ctrl+C stops both.
+// Runs a phone demo from this computer: the TURN API (port 8090), the visitor app's
+// production-mode server (port 8081) for the installed TURN development build, and a private test
+// inbox (port 8083) that receives walk logs sent from the app's Settings (saved in work/test-inbox).
+// Both phone bundles are built before the launch QR is shown, so the first scan opens in seconds.
+// Ctrl+C stops everything.
 //
 //   npm run demo                         (uses this computer's network address)
 //   npm run demo -- --host 192.168.137.1 (another address, for example a hotspot)
@@ -8,7 +10,14 @@
 //
 // Phones must join the same network as this computer. Logs: work/demo/api.log, work/demo/metro.log.
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdirSync, openSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,19 +33,30 @@ const option = (name) => {
 };
 const windows = process.platform === 'win32';
 
-// Private IPv4 addresses, skipping virtual adapters that phones can never reach.
-const addresses = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
-  (list ?? [])
-    .filter(
-      (n) =>
-        n.family === 'IPv4' &&
-        !n.internal &&
-        /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(n.address) &&
-        !/vEthernet|VirtualBox|VMware|WSL|Hyper-V|Docker|Loopback/i.test(name),
-    )
-    .map((n) => ({ name, address: n.address })),
-);
+// LAN IPv4 addresses, skipping virtual adapters that phones can never reach. Private ranges, plus
+// any address on the Wi-Fi adapter (some campus networks hand out non-private ranges).
+const wifi = /wi-?fi|wlan|wireless/i;
+const addresses = Object.entries(networkInterfaces())
+  .flatMap(([name, list]) =>
+    (list ?? [])
+      .filter(
+        (n) =>
+          n.family === 'IPv4' &&
+          !n.internal &&
+          !n.address.startsWith('169.254.') &&
+          (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(n.address) ||
+            wifi.test(name)) &&
+          !/vEthernet|VirtualBox|VMware|WSL|Hyper-V|Docker|Loopback|Tailscale/i.test(
+            name,
+          ) &&
+          // VirtualBox's host-only adapter is named "Ethernet N" on some machines.
+          !n.address.startsWith('192.168.56.'),
+      )
+      .map((n) => ({ name, address: n.address })),
+  )
+  .sort((a, b) => Number(wifi.test(b.name)) - Number(wifi.test(a.name)));
 // A Windows Mobile Hotspot is always 192.168.137.1; prefer it, since phones join it directly.
+// Otherwise the Wi-Fi adapter's address, which is where phones usually are.
 const host =
   option('--host') ??
   addresses.find((a) => a.address === '192.168.137.1')?.address ??
@@ -67,6 +87,7 @@ const listening = (port) =>
 for (const [port, what] of [
   [8090, 'TURN API'],
   [8081, 'phone server'],
+  [8083, 'test inbox'],
 ])
   if (await listening(port)) {
     console.error(
@@ -110,9 +131,29 @@ process.on('SIGINT', () => stop(0));
 
 // Expo checks package versions online; without internet it must start offline.
 const online = (await up('https://api.expo.dev/', 4000)) !== null;
-const metroEnv = { ...process.env, REACT_NATIVE_PACKAGER_HOSTNAME: host };
+// The inbox token is kept between runs: it is baked into the phone bundle, and a new one would
+// force a cold rebuild every time. It lives in work/demo (git-ignored) and pairs only this laptop.
+const tokenFile = resolve(outDir, 'inbox-token');
+let inboxToken = existsSync(tokenFile)
+  ? readFileSync(tokenFile, 'utf8').trim()
+  : '';
+if (!/^[a-f0-9]{64}$/.test(inboxToken)) {
+  inboxToken = randomBytes(32).toString('hex');
+  writeFileSync(tokenFile, inboxToken);
+}
+const metroEnv = {
+  ...process.env,
+  REACT_NATIVE_PACKAGER_HOSTNAME: host,
+  EXPO_PUBLIC_TEST_INBOX_URL: `http://${host}:8083`,
+  EXPO_PUBLIC_TEST_INBOX_TOKEN: inboxToken,
+};
 delete metroEnv.CI;
 start('api', 'npm run api');
+start('inbox', 'npx tsx scripts/test-inbox-serve.mjs', {
+  ...process.env,
+  TURN_INBOX_TOKEN: inboxToken,
+  TURN_INBOX_PORT: '8083',
+});
 start(
   'metro',
   `npx expo start apps/navigator --port 8081 --dev-client --no-dev --minify${online ? '' : ' --offline'}`,
@@ -148,7 +189,7 @@ const venues = JSON.parse(
 const groups = new Map();
 for (const v of venues) {
   const name = v.name.split(' - ')[0];
-  groups.set(name, (groups.get(name) ?? 0) + 1);
+  groups.set(name, (groups.get(name) ?? 0) + (v.floors ?? 1));
 }
 console.log(
   `TURN API ready: ${venues.length} venues (${[...groups].map(([n, k]) => (k > 1 ? `${n} × ${k} floors` : n)).join(', ')})`,
@@ -203,6 +244,8 @@ console.log(`EXPO LAUNCH QR (opens the TURN app; not a TURN location code)
   Phones: join the same network as this computer, then scan with the iPhone Camera, or in the
   TURN app's development menu on Android. If the app says it cannot connect, allow Node.js in
   Windows Firewall on private AND public networks.
+  Walk logs: TURN Settings → Walk logs (test build) → Send walk logs; saved in work/test-inbox.
+  Replay floors: npm run replay:floors
 
 Ready. Keep this window open during the demo; press Ctrl+C to stop.`);
 if (!args.includes('--no-open'))

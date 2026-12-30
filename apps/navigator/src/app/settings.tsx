@@ -1,15 +1,19 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import type { ReactNode } from 'react';
-import { ScrollView, Switch, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Linking, ScrollView, Switch, View } from 'react-native';
 import { hapticsAvailable, voiceAvailable } from '../lib/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiBase } from '../lib/api';
 import { capabilityNotes } from '@turn/positioning-runtime';
 import { deviceModel } from '../lib/device-profile';
 import { useCapabilities, usePerformance } from '../lib/performance';
+import { describeReading, lastReading } from '../lib/smoothness';
 import { Icon } from '../components/icon';
 import { Divider, IconButton, T, Tap } from '../components/ui';
+import { SetupCode } from '../components/setup-code';
+import { WalkLogsRows } from '../components/walk-logs';
+import { walkLogsEnabled } from '../lib/walk-logs';
 import { usePrefs, useTheme } from '../theme';
 
 export default function Settings() {
@@ -18,6 +22,7 @@ export default function Settings() {
   const insets = useSafeAreaInsets();
   const performance = usePerformance(prefs.simpleMap);
   const capabilities = useCapabilities();
+  const [reading] = useState(lastReading);
   const tierName = {
     full: 'Full detail',
     balanced: 'Balanced',
@@ -32,7 +37,7 @@ export default function Settings() {
       ].filter(Boolean)
     : [];
   return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
+    <View role="main" style={{ flex: 1, backgroundColor: c.background }}>
       <View
         style={{
           paddingTop: insets.top + 8,
@@ -137,7 +142,7 @@ export default function Settings() {
             title={
               deviceModel === 'unknown'
                 ? tierName
-                : `${deviceModel} · ${tierName}`
+                : `${deviceModel}, ${tierName}`
             }
             detail={
               capabilities
@@ -162,12 +167,38 @@ export default function Settings() {
             ))}
           <Divider inset={56} />
           <Row
+            icon="plus"
+            title="Zoom buttons"
+            detail="Adds + and - to the map, so it can be zoomed with one tap. Always on with a screen reader."
+            value={prefs.zoomButtons}
+            onChange={(v) => setPrefs({ zoomButtons: v })}
+          />
+          <Divider inset={56} />
+          <Row
             icon="layers"
             title="Simple map"
             detail="Always the flat map and lighter positioning. Saves battery; TURN chooses this by itself on phones that need it."
             value={prefs.simpleMap}
             onChange={(v) => setPrefs({ simpleMap: v })}
           />
+          <Divider inset={56} />
+          <Row
+            icon="sliders"
+            title="Smoothness meter"
+            detail="A small line at the top of a venue: frames a second, the share of slow frames and the time positioning takes. For comparing phones and app versions."
+            value={prefs.smoothnessMeter}
+            onChange={(v) => setPrefs({ smoothnessMeter: v })}
+          />
+          {prefs.smoothnessMeter && reading && (
+            <>
+              <Divider inset={56} />
+              <Info
+                icon="info"
+                title={`Last venue visit, ${new Date(reading.at).toLocaleString()}`}
+                detail={describeReading(reading)}
+              />
+            </>
+          )}
         </Group>
         <Group title="Offers">
           <Row
@@ -186,7 +217,18 @@ export default function Settings() {
             value={prefs.venueSetup}
             onChange={(v) => setPrefs({ venueSetup: v })}
           />
+          {prefs.venueSetup && (
+            <>
+              <Divider inset={56} />
+              <SetupCode />
+            </>
+          )}
         </Group>
+        {walkLogsEnabled ? (
+          <Group title="Walk logs (test build)">
+            <WalkLogsRows />
+          </Group>
+        ) : null}
         <Group title="Privacy">
           <Row
             icon="share"
@@ -201,6 +243,25 @@ export default function Settings() {
             title="Position stays on this phone"
             detail="TURN computes where you are on the device and does not upload location traces."
           />
+          {apiBase() && (
+            <>
+              <Divider inset={56} />
+              <Tap
+                onPress={() => void Linking.openURL(`${apiBase()}/privacy`)}
+                style={{
+                  padding: 16,
+                  flexDirection: 'row',
+                  gap: 14,
+                  alignItems: 'center',
+                }}
+              >
+                <Icon name="info" size={20} color={c.accentText} />
+                <T v="callout" color={c.accentText} weight="600">
+                  Read the privacy notice
+                </T>
+              </Tap>
+            </>
+          )}
         </Group>
         <Group title="About">
           <Info
@@ -218,8 +279,8 @@ export default function Settings() {
               alignItems: 'center',
             }}
           >
-            <Icon name="play" size={20} color={c.accent} />
-            <T v="callout" color={c.accent} weight="600">
+            <Icon name="play" size={20} color={c.accentText} />
+            <T v="callout" color={c.accentText} weight="600">
               Show the introduction again
             </T>
           </Tap>
@@ -234,9 +295,11 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <View style={{ gap: 8 }}>
       <T
-        v="micro"
-        color={c.textSubtle}
-        style={{ textTransform: 'uppercase', marginLeft: 4 }}
+        v="callout"
+        weight="600"
+        color={c.textMuted}
+        heading
+        style={{ marginLeft: 4 }}
       >
         {title}
       </T>
@@ -286,6 +349,8 @@ function Row({
         </T>
       </View>
       <Switch
+        accessibilityLabel={title}
+        accessibilityHint={detail}
         value={value}
         onValueChange={onChange}
         trackColor={{ true: c.accent, false: c.lineStrong }}

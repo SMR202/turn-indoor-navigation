@@ -1,5 +1,14 @@
+import { storeyHeight } from '@turn/positioning-core';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -7,6 +16,7 @@ import {
   Platform,
   ScrollView,
   Share,
+  StyleSheet,
   TextInput,
   useWindowDimensions,
   View,
@@ -17,6 +27,7 @@ import Animated, {
   FadeInUp,
   FadeOut,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withSpring,
@@ -29,6 +40,8 @@ import {
   applyPlaceOverrides,
   buildScene,
   followCamera,
+  overviewBearing,
+  pointAlong,
   NEUTRAL_GEOREFERENCE,
   openRoomIds,
   pointInPolygon,
@@ -43,7 +56,7 @@ import {
   roomCentre,
   roomNameAt,
 } from '@turn/positioning-runtime';
-import { calculateRoute } from '@turn/routing';
+import { routeDistances } from '@turn/routing';
 import type { VenuePackage } from '@turn/venue-model';
 import { Icon } from '../../components/icon';
 import { Sheet } from '../../components/sheet';
@@ -63,7 +76,13 @@ import {
   Tap,
 } from '../../components/ui';
 import { track } from '../../lib/analytics';
-import { postJson, useVenue, type VenueBundle } from '../../lib/api';
+import {
+  apiBase,
+  postJson,
+  useVenue,
+  venueFor,
+  type VenueBundle,
+} from '../../lib/api';
 import {
   arrivalClock,
   formatDistance,
@@ -81,11 +100,20 @@ import { useFloorSensing } from '../../lib/floor-sense';
 import { searchPlaces, suggestions } from '../../lib/search';
 import { OfferEngine, type Offer, type OfferMemory } from '../../lib/offers';
 import { placementsFor, useBeaconLayout } from '../../lib/beacons';
+import { useSetupAccess } from '../../lib/setup-access';
 import { useLiveSession } from '../../lib/live';
+import { SmoothnessMeter } from '../../components/smoothness-meter';
 import { useVenueOrientation } from '../../lib/orientation';
 import { useDeviceProfile } from '../../lib/device-profile';
 import { usePerformance } from '../../lib/performance';
-import { haptic, speak, useSpokenGuidance } from '../../lib/feedback';
+import {
+  announce,
+  haptic,
+  speak,
+  useScreenReader,
+  useSpokenGuidance,
+} from '../../lib/feedback';
+import { openingNow } from '../../lib/hours';
 import { LiveDot } from '../../lib/live-dot';
 import { load, save, useStored } from '../../lib/storage';
 import {
@@ -93,6 +121,7 @@ import {
   type CameraRequest,
   type MapUser,
 } from '../../map/VenueMap';
+import { floorCorners } from '../../map/map3d-shared';
 import { VenueMap3D } from '../../map/VenueMap3D';
 import { catColor, F, shadow, usePrefs, useTheme } from '../../theme';
 
@@ -101,8 +130,17 @@ export default function VenueScreen() {
     id: string;
     anchor?: string;
   }>();
-  const state = useVenue(String(id));
+  const state = useVenue(venueFor(String(id)));
   const { c } = useTheme();
+  // A floor that became part of a building: open the building at the same marker.
+  const movedTo = state.status === 'moved' ? state.venueId : null;
+  useEffect(() => {
+    if (movedTo)
+      router.replace({
+        pathname: '/venue/[id]',
+        params: anchor ? { id: movedTo, anchor } : { id: movedTo },
+      });
+  }, [movedTo, anchor]);
   if (state.status === 'ready')
     return (
       <Experience
@@ -122,8 +160,16 @@ export default function VenueScreen() {
         gap: 16,
       }}
     >
-      {state.status === 'loading' ? (
-        <ActivityIndicator color={c.accent} />
+      {state.status === 'loading' || state.status === 'moved' ? (
+        <Animated.View
+          entering={FadeIn.delay(150).duration(motion.duration.base)}
+          style={{ alignItems: 'center', gap: 12 }}
+        >
+          <ActivityIndicator color={c.accentText} />
+          <T v="caption" color={c.textMuted}>
+            Opening the map…
+          </T>
+        </Animated.View>
       ) : (
         <>
           <Icon name="offline" size={34} color={c.textSubtle} />
@@ -230,6 +276,14 @@ function Experience({
   const { prefs, setPrefs } = usePrefs();
   const insets = useSafeAreaInsets();
   const { height: H, width: W } = useWindowDimensions();
+  const reduceMotion = useReducedMotion();
+  const screenReader = useScreenReader();
+  // A mouse has no pinch, and a pinch is not for everyone.
+  const zoomButtons =
+    prefs.zoomButtons ||
+    screenReader ||
+    (Platform.OS === 'web' &&
+      !!globalThis.matchMedia?.('(any-pointer: fine)').matches);
   const pkg = bundle.pkg;
   // A venue's brand colour (TURN Studio → Settings) tints the route and the visitor's dot.
   const accent = bundle.content.branding?.accent;
@@ -296,6 +350,20 @@ function Experience({
       }
     );
   });
+  /** Long buildings stand upright on an upright phone, with the way in at the bottom. */
+  const overviewUp = useMemo(() => {
+    const corners = pkg.floors.flatMap((f) => floorCorners(scenes[f.id]!));
+    const door =
+      places.find((p) => p.category === 'exit') ?? starts[0]?.point ?? null;
+    return overviewBearing(corners, door, {
+      width: W,
+      height: H,
+      insets: { top: 110, bottom: 150 },
+      margin: { x: 26, top: 18, bottom: 22 },
+      pitch: 0,
+      georef,
+    });
+  }, [pkg, scenes, places, starts, georef, W, H]);
   const atMarker = start.kind === 'marker' || start.kind === 'picked';
   const [floorId, setFloorId] = useState(start.floorId);
   const floor = pkg.floors.find((f) => f.id === floorId) ?? pkg.floors[0]!;
@@ -310,11 +378,9 @@ function Experience({
   const [stepFree, setStepFree] = useState(prefs.stepFree);
   const venueId = bundle.summary.id;
   // Beacons: the venue's layout with this phone's placements and calibrations on top.
-  const beaconLayout = useBeaconLayout(
-    venueId,
-    bundle.content,
-    bundle.summary.private,
-  );
+  const setupAccess = useSetupAccess(venueId);
+  const mayWrite = bundle.summary.private || setupAccess;
+  const beaconLayout = useBeaconLayout(venueId, bundle.content, mayWrite);
   const placements = useMemo(
     () => placementsFor(beaconLayout.beacons),
     [beaconLayout.beacons],
@@ -331,6 +397,8 @@ function Experience({
     bundle.source === 'live',
     profile,
     performance.settings.particles,
+    // Always on for the people who test it: development, private venues and setup phones.
+    __DEV__ || mayWrite || bundle.content.livePosition === true,
   );
   const liveAvailability = live.availableOn(start.floorId);
   const [guidance, setGuidance] = useState<Guidance>(
@@ -365,19 +433,38 @@ function Experience({
   const [here, setHere] = useState<P | null>(null);
   useEffect(() => {
     let last = 0;
+    let shown: P | null = null;
     return liveDot.subscribe((p) => {
       const now = Date.now();
       if (!p || navLiveRef.current || now - last >= 1000) {
         last = now;
+        // While browsing, a dot that has barely moved (standing still, or the filter's small
+        // wobble) does not redraw the whole screen: the map's own dot still moves.
+        if (
+          p &&
+          shown &&
+          !navLiveRef.current &&
+          Math.hypot(p.x - shown.x, p.y - shown.y) < BROWSE_MOVE_METRES
+        )
+          return;
+        shown = p;
         setHere(p);
       }
     });
   }, [liveDot]);
   // The smooth dot is driven by live positioning, or by the demo walk along the route.
-  const dotDriver: 'live' | 'demo' | null =
-    navigating && guidance === 'demo' ? 'demo' : live.running ? 'live' : null;
+  const dotDriver: 'live' | 'demo' | 'steps' | null = !navigating
+    ? live.running
+      ? 'live'
+      : null
+    : guidance === 'live'
+      ? live.running
+        ? 'live'
+        : null
+      : guidance;
   const driverRef = useRef(dotDriver);
   driverRef.current = dotDriver;
+  /** Direction of the preview walk, or of the step being shown. */
   const demoHeading = useRef<number | null>(null);
   const heading = live.heading;
   useEffect(() => {
@@ -412,7 +499,11 @@ function Experience({
     [live.onFix, liveDot],
   );
   useEffect(
-    () => liveDot.setTracking(dotDriver === 'demo' || livePhase === 'tracking'),
+    () =>
+      liveDot.setTracking(
+        dotDriver === 'demo' ||
+          (dotDriver === 'live' && livePhase === 'tracking'),
+      ),
     [liveDot, livePhase, dotDriver],
   );
   // Routes start from the live position unless the walker picked another start.
@@ -469,12 +560,15 @@ function Experience({
   const floorLabel = (id: string | undefined) =>
     pkg.floors.find((f) => f.id === id)?.label ?? '';
 
-  // Walking distance from the start to every place, for list rows.
+  // Walking distance from the start to every place, for list rows: one shortest-path search from
+  // the start reaches every place (it used to be one full route per place, redone whenever the
+  // live position passed a new node).
   const distances = useMemo(() => {
+    const byNode = routeDistances(pkg, origin.nodeId, { stepFree });
     const out = new Map<string, number>();
     for (const p of places) {
-      const r = calculateRoute(pkg, origin.nodeId, p.nodeId, { stepFree });
-      if (r.status === 'ok') out.set(p.id, r.route.distanceMetres);
+      const d = byNode.get(p.nodeId);
+      if (d !== undefined) out.set(p.id, d);
     }
     return out;
   }, [places, pkg, origin.nodeId, stepFree]);
@@ -502,6 +596,37 @@ function Experience({
     guidance === 'live' ? 3 : 1.5,
   );
 
+  // The same for screen readers: what to do now, once per step, and where the journey ended.
+  const saying =
+    mode.kind === 'navigate' && route
+      ? guidance === 'live' && livePhase !== 'tracking'
+        ? null
+        : (route.steps[
+            Math.min(
+              route.steps.length - 1,
+              Math.max(
+                0,
+                route.steps.findLastIndex((s) => s.along <= walked + 0.6),
+              ) + 1,
+            )
+          ] ?? null)
+      : null;
+  const sayingText = saying
+    ? `${saying.text}, in ${formatDistance(Math.max(1, saying.along - walked))}`
+    : null;
+  const sayingStep = saying ? route?.steps.indexOf(saying) : null;
+  useEffect(() => {
+    // With spoken directions on, the voice already says it.
+    if (sayingText && !(prefs.voice && Platform.OS !== 'web'))
+      announce(sayingText);
+  }, [sayingStep, route]);
+  useEffect(() => {
+    if (mode.kind === 'arrived')
+      announce(
+        `You have arrived at ${destination?.name ?? 'your destination'}`,
+      );
+  }, [mode.kind]);
+
   // Live navigation: the route snaps the dot and gently pulls the filter; progress follows the dot.
   const offRouteSince = useRef<number | null>(null);
   const liveLeg = at?.leg ?? 0;
@@ -509,9 +634,9 @@ function Experience({
   const setLiveRoute = live.setRoute;
   useEffect(() => setLiveRoute(liveRoute), [setLiveRoute, liveRoute]);
   // The dot's floor and route: walls and doors of that floor, the leg being walked.
-  const dotFloor = dotDriver === 'demo' ? (at?.floorId ?? null) : liveFloor;
-  const dotRoute =
-    dotDriver === 'demo' ? (route?.legs[liveLeg]?.points ?? null) : liveRoute;
+  const guided = dotDriver === 'demo' || dotDriver === 'steps';
+  const dotFloor = guided ? (at?.floorId ?? null) : liveFloor;
+  const dotRoute = guided ? (route?.legs[liveLeg]?.points ?? null) : liveRoute;
   useEffect(
     () => liveDot.setMap(dotFloor ? buildFusionMap(pkg, dotFloor) : null),
     [liveDot, pkg, dotFloor],
@@ -526,6 +651,24 @@ function Experience({
       false,
     );
   }, [dotDriver, at?.x, at?.y, walked, liveDot]);
+  // Step by step: each tap walks the dot and the map to the next turn, so the way there is seen.
+  useEffect(() => {
+    if (dotDriver !== 'steps' || !at || !route) return;
+    const leg = route.legs[at.leg]!;
+    // At a turn, face the way that comes next, not the way just walked.
+    demoHeading.current = pointAlong(
+      leg.points,
+      walked - leg.offset + 0.5,
+    ).headingRad;
+    const to = Math.max(0, Math.min(leg.length, walked - leg.offset));
+    const from = liveDot.current();
+    const metres = from ? Math.hypot(at.x - from.x, at.y - from.y) : 0;
+    liveDot.glideAlong(
+      leg.points,
+      to,
+      reduceMotion ? 0 : Math.min(1.8, 0.6 + metres / 22),
+    );
+  }, [dotDriver, at?.leg, walked, route, liveDot, reduceMotion]);
   const liveSigma = live.state?.sigma ?? null;
   // Shown at once (HCI: feedback before the reroute): off the line, or walking away from it.
   const [routeAlert, setRouteAlert] = useState<'off' | 'back' | null>(null);
@@ -632,6 +775,7 @@ function Experience({
   };
   const floorSense = useFloorSensing({
     floors: pkg.floors,
+    floorHeight: storeyHeight(pkg.floors),
     liveFloorId: live.running ? liveFloor : null,
     stepping: () => Date.now() - lastStepAt.current < 2500,
     votes: live.floorVotes,
@@ -732,7 +876,7 @@ function Experience({
       point: P | null,
       before: Before | null,
     ) => {
-      if (!bundle.summary.private || !liveFloor) return;
+      if (!mayWrite || !liveFloor) return;
       void postJson(
         `/public/venues/${encodeURIComponent(venueId)}/location-feedback`,
         {
@@ -746,7 +890,7 @@ function Experience({
         },
       ).catch(() => undefined);
     },
-    [bundle.summary.private, liveFloor, venueId, live.readings],
+    [mayWrite, liveFloor, venueId, live.readings],
   );
   const openWhere = useCallback(() => {
     const belief = live.roomBelief();
@@ -769,7 +913,7 @@ function Experience({
     ((dotDriver === 'live' &&
       liveFloor === floorId &&
       !(navigating && guidance !== 'live')) ||
-      (dotDriver === 'demo' && at?.floorId === floorId));
+      (guided && at?.floorId === floorId));
 
   const user: MapUser | null = useMemo(() => {
     if (pick)
@@ -783,18 +927,8 @@ function Experience({
           }
         : null;
     // The live dot is drawn by the map itself (LiveDot); these are the other dots.
-    if (live.running && !(navigating && guidance !== 'live')) return null;
-    if (mode.kind === 'navigate' && guidance !== 'steps') return null;
-    if (mode.kind === 'navigate' && route && at) {
-      if (at.floorId !== floorId) return null;
-      return {
-        x: at.x,
-        y: at.y,
-        sigma: guidance === 'demo' ? 1.2 : 2.5,
-        heading: at.headingRad,
-        live: guidance !== 'steps',
-      };
-    }
+    if (live.running && !navigating) return null;
+    if (mode.kind === 'navigate') return null;
     if (mode.kind === 'arrived' && route) {
       const last = route.legs.at(-1)!;
       if (last.floorId !== floorId) return null;
@@ -815,7 +949,11 @@ function Experience({
     start.headingRad,
     mode.kind,
     route,
-    at,
+    // The journey position is a new object on every render: depend on what is read from it.
+    at?.x,
+    at?.y,
+    at?.floorId,
+    at?.headingRad,
     guidance,
     atMarker,
     start.point,
@@ -839,24 +977,31 @@ function Experience({
   const [flatChoice, setFlat] = useState<boolean | null>(null);
   const flat = flatChoice ?? !performance.settings.map3d;
   const routing3d = routing && destination?.floorId === floorId;
-  const openRooms = useMemo(
+  // Rooms along the route only change with the route; the walker's room is looked up on its own,
+  // so a moving dot no longer walks the whole route through every room on each update.
+  const routeRooms = useMemo(
     () =>
       openRoomIds(scene, {
-        user: here && (dotFloor ?? liveFloor) === floorId ? here : null,
         route: shownLeg?.points ?? null,
         keep: routing3d ? [destination?.roomId] : [],
       }),
-    [
-      scene,
-      here,
-      dotFloor,
-      liveFloor,
-      floorId,
-      shownLeg,
-      routing3d,
-      destination,
-    ],
+    [scene, shownLeg, routing3d, destination],
   );
+  const userAt = here && (dotFloor ?? liveFloor) === floorId ? here : null;
+  const userRooms = useMemo(
+    () => (userAt ? openRoomIds(scene, { user: userAt }) : []),
+    [scene, userAt],
+  );
+  // The same list object while its rooms stay the same, so a moving dot does not redraw the map.
+  const openRoomsKept = useRef<string[]>([]);
+  const openRooms = useMemo(() => {
+    const next = [...new Set([...routeRooms, ...userRooms])].sort();
+    const kept = openRoomsKept.current;
+    if (kept.length === next.length && kept.every((id, i) => id === next[i]))
+      return kept;
+    openRoomsKept.current = next;
+    return next;
+  }, [routeRooms, userRooms]);
   const walkedLeg = route?.legs[liveLeg] ?? null;
   const nextManoeuvre = route
     ? (route.steps.find(
@@ -961,14 +1106,15 @@ function Experience({
 
   // ---- Layout / camera insets ----------------------------------------------------------------
   const topBar = insets.top + 64 + (mode.kind === 'browse' ? 46 : 0);
+  const fullSheet = H - insets.top - 76;
   const snaps = useMemo(() => {
-    const full = H - insets.top - 76;
+    const full = fullSheet;
     if (mode.kind === 'place')
       return [262 + insets.bottom, Math.min(full, H * 0.62)];
     if (mode.kind === 'route')
       return [318 + insets.bottom, Math.min(full, H * 0.66)];
     return [148 + insets.bottom, Math.round(H * 0.46), full];
-  }, [mode.kind, H, insets]);
+  }, [mode.kind, H, insets, fullSheet]);
   const sheetVisible = pick
     ? 176 + insets.bottom
     : mode.kind === 'navigate'
@@ -976,6 +1122,23 @@ function Experience({
       : mode.kind === 'arrived'
         ? 260
         : snaps[Math.min(sheetIndex, snaps.length - 1)]!;
+  // What covers the bottom of the map right now, in pixels: the sheet writes it as it moves, the
+  // fixed panels spring to theirs. The map controls ride on it.
+  const covered = useSharedValue(0);
+  const panel =
+    pick || mode.kind === 'navigate' || mode.kind === 'arrived'
+      ? sheetVisible
+      : null;
+  useEffect(() => {
+    if (panel !== null) covered.value = withSpring(panel, motion.spring.panel);
+  }, [panel, covered]);
+  const riding = useAnimatedStyle(() => {
+    const hide = H * 0.5;
+    return {
+      transform: [{ translateY: -Math.min(covered.value, hide + 60) - 12 }],
+      opacity: Math.max(0, Math.min(1, (hide + 60 - covered.value) / 60)),
+    };
+  });
   const mapInsets = useMemo(
     () => ({
       top: mode.kind === 'navigate' ? insets.top + 150 : topBar,
@@ -1178,7 +1341,13 @@ function Experience({
     return true;
   }, [mode, pick]);
   useEffect(() => {
-    if (Platform.OS === 'web') return;
+    if (Platform.OS === 'web') {
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && mode.kind !== 'browse') back();
+      };
+      globalThis.addEventListener('keydown', onKey);
+      return () => globalThis.removeEventListener('keydown', onKey);
+    }
     const sub = BackHandler.addEventListener('hardwareBackPress', back);
     return () => sub.remove();
   }, [back]);
@@ -1193,18 +1362,23 @@ function Experience({
       })),
     [places, bundle],
   );
+  // Typing stays immediate: the search and its list follow at a lower priority, so a long list
+  // never holds up the next key.
+  const searchQuery = useDeferredValue(query);
   const results = useMemo<Place[]>(
     () =>
-      searchPlaces(searchable, query, {
+      searchPlaces(searchable, searchQuery, {
         category,
         distance: (id) => distances.get(id),
       }).map((h) => h.item),
-    [searchable, query, category, distances],
+    [searchable, searchQuery, category, distances],
   );
   const didYouMean = useMemo(
     () =>
-      query.trim() && !results.length ? suggestions(searchable, query) : [],
-    [searchable, query, results.length],
+      searchQuery.trim() && !results.length
+        ? suggestions(searchable, searchQuery)
+        : [],
+    [searchable, searchQuery, results.length],
   );
   // A search that finds nothing is worth telling the venue about (anonymously), once it settles.
   useEffect(() => {
@@ -1236,77 +1410,51 @@ function Experience({
   const savedHere = places.filter((p) => isSaved(p.id));
 
   // ---- Render ---------------------------------------------------------------------------------
-  const placeRow = (p: Place, i: number) => (
-    <Animated.View
+  const [allPlaces, setAllPlaces] = useState(false);
+  // Rows are memoised: a position update or a new distance elsewhere does not redraw the list.
+  const selectNow = useRef(select);
+  selectNow.current = select;
+  const onRow = useCallback((id: string) => selectNow.current(id), []);
+  const placeRow = (p: Place) => (
+    <PlaceRow
       key={p.id}
-      entering={FadeInDown.delay(Math.min(i, 8) * 35).duration(320)}
-    >
-      <Tap
-        onPress={() => select(p.id)}
-        scaleTo={0.985}
-        style={{
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: 14,
-          paddingHorizontal: 20,
-          paddingVertical: 11,
-        }}
-      >
-        <Badge icon={p.icon} color={catColor(p.category)} size={38} />
-        <View style={{ flex: 1 }}>
-          <T v="callout" weight="600" lines={1}>
-            {p.name}
-          </T>
-          <T v="caption" color={c.textMuted} lines={1}>
-            {[
-              p.categoryLabel,
-              multiFloor ? p.floorLabel : null,
-              bundle.content.places[p.id]?.hours,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </T>
-        </View>
-        {distances.has(p.id) && (
-          <View style={{ alignItems: 'flex-end' }}>
-            <T v="caption" weight="600">
-              {formatDuration(distances.get(p.id)! / WALK_SPEED)}
-            </T>
-            <T v="caption" color={c.textSubtle}>
-              {formatDistance(distances.get(p.id)!)}
-            </T>
-          </View>
-        )}
-      </Tap>
-    </Animated.View>
+      place={p}
+      multiFloor={multiFloor}
+      hours={bundle.content.places[p.id]?.hours}
+      distance={distances.get(p.id)}
+      onSelect={onRow}
+    />
+  );
+  const placesByDistance = useMemo(
+    () =>
+      places
+        .slice()
+        .sort(
+          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
+        ),
+    [places, distances],
   );
 
   const browseSheet = (
     <>
       <View style={{ paddingHorizontal: 20, paddingBottom: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <T v="headline" lines={1} style={{ flexShrink: 1 }}>
+          <T v="headline" heading lines={1} style={{ flexShrink: 1 }}>
             {bundle.summary.name}
           </T>
           {bundle.summary.private && (
             <Icon name="lock" size={15} color={c.textSubtle} />
           )}
         </View>
-        <T v="caption" color={c.textMuted} lines={1}>
-          {[
-            bundle.summary.address || null,
-            `${places.length} places`,
-            live.running
-              ? livePhase === 'tracking'
-                ? 'Live position on'
-                : 'Starting live position'
-              : atMarker
-                ? `You are at ${start.label}`
-                : null,
-            bundle.source === 'cached' ? 'Offline copy' : null,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+        <T v="caption" color={c.textMuted} lines={2}>
+          {live.running
+            ? livePhase === 'tracking'
+              ? 'Live position on'
+              : 'Starting live position'
+            : atMarker
+              ? `You are at ${start.label}`
+              : bundle.summary.address || `${places.length} places`}
+          {bundle.source === 'cached' ? ' (offline copy)' : ''}
         </T>
         {Platform.OS !== 'web' && prefs.venueSetup && (
           <Tap
@@ -1321,10 +1469,10 @@ function Experience({
               alignSelf: 'flex-start',
             }}
           >
-            <Icon name="beacon" size={16} color={c.accent} />
-            <T v="caption" weight="600" color={c.accent}>
+            <Icon name="beacon" size={16} color={c.accentText} />
+            <T v="caption" weight="600" color={c.accentText}>
               {beaconLayout.beacons.length
-                ? `Beacons · ${beaconLayout.beacons.length} set up`
+                ? `Beacons: ${beaconLayout.beacons.length} set up`
                 : 'Set up beacons'}
             </T>
           </Tap>
@@ -1337,66 +1485,21 @@ function Experience({
           {savedHere.map(placeRow)}
         </>
       )}
-      <Section title="Explore" />
-      <View
-        style={{
-          flexDirection: 'row',
-          flexWrap: 'wrap',
-          paddingHorizontal: 14,
-          gap: 4,
-        }}
-      >
-        {categoriesHere.map((k) => (
-          <Tap
-            key={k}
-            onPress={() => {
-              setCategory(k);
-              setMode({ kind: 'search' });
-              setSheetIndex(2);
-            }}
-            style={{
-              width: (Math.min(W, 640) - 28 - 12) / 4,
-              alignItems: 'center',
-              gap: 6,
-              paddingVertical: 8,
-            }}
-          >
-            <View
-              style={{
-                width: 52,
-                height: 52,
-                borderRadius: 18,
-                backgroundColor: `${catColor(k)}1A`,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Icon
-                name={placeCategories[k].icon}
-                size={24}
-                color={catColor(k)}
-                stroke={2}
-              />
-            </View>
-            <T
-              v="caption"
-              weight="500"
-              center
-              lines={1}
-              style={{ fontSize: 12 }}
-            >
-              {placeCategories[k].label.split(' ')[0]!}
-            </T>
-          </Tap>
-        ))}
-      </View>
-      <Section title="All places" />
-      {places
-        .slice()
-        .sort(
-          (a, b) => (distances.get(a.id) ?? 1e9) - (distances.get(b.id) ?? 1e9),
-        )
-        .map(placeRow)}
+      <Section title="Nearest places" />
+      {(allPlaces
+        ? placesByDistance
+        : placesByDistance.slice(0, LIST_FIRST)
+      ).map(placeRow)}
+      {!allPlaces && placesByDistance.length > LIST_FIRST && (
+        <Tap
+          onPress={() => setAllPlaces(true)}
+          style={{ paddingHorizontal: 20, paddingVertical: 14 }}
+        >
+          <T v="callout" weight="600" color={c.accentText}>
+            Show all {placesByDistance.length} places
+          </T>
+        </Tap>
+      )}
     </>
   );
 
@@ -1503,16 +1606,11 @@ function Experience({
           size={46}
         />
         <View style={{ flex: 1, gap: 2 }}>
-          <T v="title" lines={2}>
+          <T v="title" heading lines={3}>
             {destination.name}
           </T>
           <T v="caption" color={c.textMuted}>
-            {[
-              destination.categoryLabel,
-              bundle.content.places[destination.id]?.hours,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {destination.categoryLabel}, {destination.floorLabel}
           </T>
         </View>
         <IconButton
@@ -1528,8 +1626,8 @@ function Experience({
           <T v="callout" weight="600" color={c.text}>
             {formatDuration(distances.get(destination.id)! / WALK_SPEED)}
           </T>{' '}
-          walk · {formatDistance(distances.get(destination.id)!)} from{' '}
-          {origin.label}
+          walk from {origin.label},{' '}
+          {formatDistance(distances.get(destination.id)!)}
         </T>
       )}
       <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1554,7 +1652,7 @@ function Experience({
           size={52}
           onPress={() =>
             void Share.share({
-              message: `${destination.name} at ${bundle.summary.name} — open in TURN: turnapp://venue/${venueId}`,
+              message: `${destination.name} at ${bundle.summary.name}: ${shareLink(venueId)}`,
             })
           }
         />
@@ -1564,20 +1662,18 @@ function Experience({
           {bundle.content.places[destination.id]!.description!}
         </T>
       )}
-      <View style={{ backgroundColor: c.sunken, borderRadius: 16 }}>
+      <View>
         {bundle.content.places[destination.id]?.hours && (
           <Detail
             icon="clock"
-            text={`Open ${bundle.content.places[destination.id]!.hours}`}
+            text={
+              openingNow(bundle.content.places[destination.id]!.hours)!.text
+            }
           />
         )}
         {bundle.content.places[destination.id]?.accessible && (
           <Detail icon="accessible" text="Step-free access" />
         )}
-        <Detail
-          icon="layers"
-          text={`${destination.floorLabel} · ${bundle.summary.name}`}
-        />
       </View>
     </View>
   );
@@ -1589,6 +1685,8 @@ function Experience({
           style={{ backgroundColor: c.sunken, borderRadius: 16, padding: 4 }}
         >
           <Tap
+            accessibilityLabel={`From ${origin.label}. Change the start`}
+            accessibilityState={{ expanded: pickingStart }}
             onPress={() => setPickingStart((v) => !v)}
             style={{
               flexDirection: 'row',
@@ -1707,7 +1805,9 @@ function Experience({
                     </T>
                   )}
                 </View>
-                {locating === 'busy' && <ActivityIndicator color={c.accent} />}
+                {locating === 'busy' && (
+                  <ActivityIndicator color={c.accentText} />
+                )}
               </Tap>
             )}
             <Tap
@@ -1769,11 +1869,11 @@ function Experience({
                           : 'pin'
                     }
                     size={20}
-                    color={s.key === start.key ? c.accent : c.textMuted}
+                    color={s.key === start.key ? c.accentText : c.textMuted}
                   />
                   <T
                     v="callout"
-                    color={s.key === start.key ? c.accent : c.text}
+                    color={s.key === start.key ? c.accentText : c.text}
                     weight={s.key === start.key ? '600' : '400'}
                   >
                     {s.label}
@@ -1791,7 +1891,7 @@ function Experience({
                   {formatDuration(route.distanceMetres / WALK_SPEED)}
                 </T>
                 <T v="caption" color={c.textMuted}>
-                  {formatDistance(route.length)} · arrive{' '}
+                  {formatDistance(route.length)}, arrive{' '}
                   {arrivalClock(route.distanceMetres / WALK_SPEED)}
                 </T>
               </View>
@@ -1826,7 +1926,7 @@ function Experience({
                   {route.legs
                     .map((l) => floorLabel(l.floorId))
                     .filter((x, i, all) => x !== all[i - 1])
-                    .join(' → ')}
+                    .join(', then ')}
                 </T>
               )}
             </View>
@@ -1899,7 +1999,41 @@ function Experience({
         route.distanceMetres * (1 - walked / Math.max(0.01, route.length)),
       )
     : 0;
-  const transitionMarkers = (() => {
+  // The map is memoised: hand it the same callbacks on every render (they read the latest state
+  // through a ref), or every position update re-renders the whole map with the screen.
+  const mapTap = useRef<((p: P) => void) | undefined>(undefined);
+  mapTap.current = pick
+    ? pickTap
+    : mode.kind === 'navigate' &&
+        guidance === 'live' &&
+        livePhase === 'tracking'
+      ? (p) => {
+          const apply = () => {
+            live.correct(p);
+            setFollow(true);
+          };
+          if (Platform.OS === 'web') {
+            if (globalThis.confirm?.('Set your position here?')) apply();
+          } else
+            Alert.alert(
+              'Set your position here?',
+              'Use this when the dot is clearly in the wrong place.',
+              [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Set position', onPress: apply },
+              ],
+            );
+        }
+      : undefined;
+  const mapTapNow = mapTap.current !== undefined;
+  const onMapTap = useCallback((p: P) => mapTap.current?.(p), []);
+  const onGesture = useCallback((isTurned?: boolean) => {
+    lastGesture.current = Date.now();
+    setFollow(false);
+    setTurned(isTurned ?? true);
+  }, []);
+  // Kept as one value between renders so the map does not redraw its markers every update.
+  const transitionMarkers = useMemo(() => {
     if (!route || !shownLeg) return [];
     const out: {
       key: string;
@@ -1928,72 +2062,61 @@ function Experience({
         icon: 'stairs',
       });
     return out;
-  })();
+    // floorLabel only reads pkg.
+  }, [route, shownLeg, shownLegIndex, pkg]);
   return (
-    <View style={{ flex: 1, backgroundColor: map.land, overflow: 'hidden' }}>
-      <VenueMap3D
-        scene={scene}
-        georef={georef}
-        insets={mapInsets}
-        selectedPlace={
-          destination && destination.floorId === floorId ? destination : null
-        }
-        route={shownLeg?.points ?? null}
-        markers={transitionMarkers}
-        walked={
-          mode.kind === 'navigate' || mode.kind === 'arrived'
-            ? Math.max(0, walked - (shownLeg?.offset ?? 0))
-            : 0
-        }
-        routeStart={
-          mode.kind === 'route' && origin.floorId === floorId
-            ? origin.point
-            : null
-        }
-        user={user}
-        liveDot={liveDot}
-        liveVisible={showLive}
-        openRooms={openRooms}
-        selectionStyle={mode.kind === 'place' ? 'lift' : 'floor'}
-        followCamera={followCam}
-        flat={flat}
-        onDotTap={live.running && !pick ? openWhere : undefined}
-        command={command}
-        follow={(navigating || live.running) && follow}
-        onSelect={select}
-        onCenterChange={pick?.stage === 'where' ? setMapCenter : undefined}
-        onMapTap={
-          pick
-            ? pickTap
-            : mode.kind === 'navigate' &&
-                guidance === 'live' &&
-                livePhase === 'tracking'
-              ? (p) => {
-                  const apply = () => {
-                    live.correct(p);
-                    setFollow(true);
-                  };
-                  if (Platform.OS === 'web') {
-                    if (globalThis.confirm?.('Set your position here?'))
-                      apply();
-                  } else
-                    Alert.alert(
-                      'Set your position here?',
-                      'Use this when the dot is clearly in the wrong place.',
-                      [
-                        { text: 'Cancel', style: 'cancel' },
-                        { text: 'Set position', onPress: apply },
-                      ],
-                    );
-                }
-              : undefined
-        }
-        onGesture={() => {
-          lastGesture.current = Date.now();
-          setFollow(false);
-          setTurned(true);
-        }}
-      />
+    <View
+      role="main"
+      style={{ flex: 1, backgroundColor: map.land, overflow: 'hidden' }}
+    >
+      <View
+        style={StyleSheet.absoluteFill}
+        accessibilityLabel={`Map of ${bundle.summary.name}, ${floor.label}. The places panel lists everything on it.`}
+      >
+        <VenueMap3D
+          scene={scene}
+          georef={georef}
+          insets={mapInsets}
+          selectedPlace={
+            destination && destination.floorId === floorId ? destination : null
+          }
+          route={shownLeg?.points ?? null}
+          markers={transitionMarkers}
+          walked={
+            mode.kind === 'navigate' || mode.kind === 'arrived'
+              ? Math.max(0, walked - (shownLeg?.offset ?? 0))
+              : 0
+          }
+          routeStart={
+            mode.kind === 'route' && origin.floorId === floorId
+              ? origin.point
+              : null
+          }
+          user={user}
+          liveDot={liveDot}
+          liveVisible={showLive}
+          openRooms={openRooms}
+          selectionStyle={mode.kind === 'place' ? 'lift' : 'floor'}
+          followCamera={followCam}
+          flat={flat}
+          overviewBearing={overviewUp}
+          reduceMotion={reduceMotion}
+          onDotTap={live.running && !pick ? openWhere : undefined}
+          command={command}
+          follow={(navigating || live.running) && follow}
+          onSelect={select}
+          onCenterChange={pick?.stage === 'where' ? setMapCenter : undefined}
+          onMapTap={mapTapNow ? onMapTap : undefined}
+          onGesture={onGesture}
+        />
+      </View>
+      {prefs.smoothnessMeter && (
+        <SmoothnessMeter
+          venueId={venueId}
+          positioning={live.workTiming}
+          top={insets.top + 2}
+        />
+      )}
       {pick?.stage === 'where' && (
         // The pin stays still; the map moves under it. Its tip is the chosen spot.
         <View
@@ -2122,7 +2245,7 @@ function Experience({
                   (s) => s.kind === 'level-up' || s.kind === 'level-down',
                 )?.text ?? `Go to ${floorLabel(nextLeg.floorId)}`}
               </T>
-              <T v="caption" color="rgba(255,255,255,0.85)">
+              <T v="caption" color="#FFFFFF">
                 {floorSense.barometer
                   ? 'The map follows you to the new floor. Tap below if it does not.'
                   : 'Tap when you are there.'}
@@ -2243,10 +2366,10 @@ function Experience({
               entering={FadeInDown.duration(260)}
               style={{ flex: 1 }}
             >
-              <T v="title" color="#FFFFFF">
+              <T v="title" color="#FFFFFF" digits>
                 {formatDistance(Math.max(0, next.along - walked))}
               </T>
-              <T v="callout" color="rgba(255,255,255,0.9)" lines={2}>
+              <T v="callout" color="#FFFFFF" lines={3}>
                 {next.text}
               </T>
             </Animated.View>
@@ -2266,7 +2389,7 @@ function Experience({
                 gap: 8,
               }}
             >
-              <T v="caption" color="rgba(255,255,255,0.85)">
+              <T v="caption" color="#FFFFFF">
                 Then
               </T>
               <Icon
@@ -2338,8 +2461,8 @@ function Experience({
               onPress={back}
               accessibilityLabel="Back"
               style={{
-                width: 40,
-                height: 40,
+                width: 44,
+                height: 44,
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
@@ -2366,6 +2489,8 @@ function Experience({
               onSubmitEditing={() => results[0] && select(results[0].id)}
               placeholder={`Search ${bundle.summary.name}`}
               placeholderTextColor={c.textSubtle}
+              accessibilityLabel={`Search ${bundle.summary.name}`}
+              maxFontSizeMultiplier={1.4}
               returnKeyType="search"
               style={{
                 flex: 1,
@@ -2387,8 +2512,8 @@ function Experience({
                 onPress={back}
                 accessibilityLabel="Clear"
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 44,
+                  height: 44,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -2400,8 +2525,8 @@ function Experience({
                 onPress={() => router.push('/scan')}
                 accessibilityLabel="Scan a TURN code"
                 style={{
-                  width: 40,
-                  height: 40,
+                  width: 44,
+                  height: 44,
                   alignItems: 'center',
                   justifyContent: 'center',
                 }}
@@ -2416,11 +2541,8 @@ function Experience({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: 12, gap: 8 }}
             >
-              {categoriesHere.map((k, i) => (
-                <Animated.View
-                  key={k}
-                  entering={FadeInDown.delay(80 + i * 40).duration(300)}
-                >
+              {categoriesHere.map((k) => (
+                <View key={k}>
                   <Chip
                     floating
                     label={placeCategories[k].label}
@@ -2432,7 +2554,7 @@ function Experience({
                       setSheetIndex(2);
                     }}
                   />
-                </Animated.View>
+                </View>
               ))}
             </ScrollView>
           )}
@@ -2462,7 +2584,7 @@ function Experience({
               locating !== 'busy' ? (
                 <Icon name="close" size={14} color={c.danger} />
               ) : (
-                <ActivityIndicator size="small" color={c.accent} />
+                <ActivityIndicator size="small" color={c.accentText} />
               )}
               <T v="caption" weight="600" lines={2}>
                 {locating === 'busy'
@@ -2471,7 +2593,7 @@ function Experience({
                     ? locateNote
                     : livePhase === 'stopped'
                       ? live.state?.message || 'Live position stopped'
-                      : 'Starting live position · hold the phone in front of you'}
+                      : 'Starting live position. Hold the phone in front of you'}
               </T>
             </Animated.View>
           )}
@@ -2547,7 +2669,7 @@ function Experience({
                   nudge.text,
                   `${nudgePlace.name}${
                     here
-                      ? ` · ${formatDistance(
+                      ? `, ${formatDistance(
                           Math.hypot(
                             nudgePlace.x - here.x,
                             nudgePlace.y - here.y,
@@ -2557,7 +2679,7 @@ function Experience({
                   }`,
                 ]
                   .filter(Boolean)
-                  .join(' · ')}
+                  .join(', ')}
               </T>
             </View>
           </Tap>
@@ -2657,90 +2779,33 @@ function Experience({
         </Animated.View>
       )}
 
-      {/* Floating map controls */}
-      {mode.kind !== 'arrived' &&
-        !(
-          snaps.length > 2 &&
-          sheetIndex >= snaps.length - 1 &&
-          mode.kind !== 'navigate'
-        ) && (
-          <View
-            style={{
+      {/* Floating map controls: they ride on the sheet and fade once it covers the map */}
+      {mode.kind !== 'arrived' && (
+        <Animated.View
+          pointerEvents={
+            mode.kind !== 'navigate' && !pick && sheetVisible > H * 0.5
+              ? 'none'
+              : 'box-none'
+          }
+          aria-hidden={
+            mode.kind !== 'navigate' && !pick && sheetVisible > H * 0.5
+          }
+          style={[
+            {
               position: 'absolute',
               right: 12,
-              bottom: sheetVisible + 12,
+              bottom: 0,
               gap: 10,
-            }}
-          >
-            {multiFloor && (
-              <View
-                style={[
-                  {
-                    backgroundColor: c.surface,
-                    borderRadius: 23,
-                    padding: 4,
-                    gap: 2,
-                  },
-                  shadow('floating', dark),
-                ]}
-              >
-                {floors.map((f) => (
-                  <Tap
-                    key={f.id}
-                    scaleTo={0.9}
-                    accessibilityLabel={f.label}
-                    onPress={() => {
-                      setFloorId(f.id);
-                      if (mode.kind === 'navigate') setFollow(false);
-                    }}
-                    style={{
-                      width: 38,
-                      height: 38,
-                      borderRadius: 19,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor:
-                        f.id === floorId ? c.text : 'transparent',
-                    }}
-                  >
-                    <T
-                      v="caption"
-                      weight="700"
-                      color={f.id === floorId ? c.background : c.textMuted}
-                    >
-                      {shortFloor(f.label, f.level)}
-                    </T>
-                  </Tap>
-                ))}
-              </View>
-            )}
-            <Tap
-              accessibilityRole="button"
-              accessibilityLabel={
-                flat ? 'Show the map in 3D' : 'Show a flat map'
-              }
-              scaleTo={0.92}
-              onPress={() => {
-                haptic('tap');
-                setFlat(!flat);
-              }}
-              style={[
-                {
-                  width: 46,
-                  height: 46,
-                  borderRadius: 23,
-                  backgroundColor: c.surface,
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                },
-                shadow('floating', dark),
-              ]}
+              alignItems: 'center',
+            },
+            riding,
+          ]}
+        >
+          {turned && !((navigating || live.running) && follow) && (
+            <Animated.View
+              entering={FadeIn.duration(160)}
+              exiting={FadeOut.duration(140)}
             >
-              <T v="caption" weight="700">
-                {flat ? '3D' : '2D'}
-              </T>
-            </Tap>
-            {turned && !((navigating || live.running) && follow) && (
               <IconButton
                 icon="compass"
                 label="Turn the map upright"
@@ -2750,35 +2815,155 @@ function Experience({
                   camera({ kind: 'reset-bearing' });
                 }}
               />
-            )}
-            <IconButton
-              icon="locate"
-              label={
-                live.running || navigating
-                  ? follow
-                    ? 'Show whole floor'
-                    : 'Show my position'
-                  : 'Find me'
-              }
-              size={46}
-              active={(navigating || live.running) && follow}
-              onPress={() => {
-                if (live.running && liveFloor) {
-                  if (follow && !navigating) {
-                    setFollow(false);
-                    camera({ kind: 'fit' });
-                  } else {
-                    setFloorId(liveFloor);
-                    setFollow(true);
-                  }
-                } else if (navigating) setFollow(true);
-                else if (live.canLocate && locating !== 'busy') findMe();
-                // Nothing can find the walker here: let them say where they are.
-                else if (!live.canLocate && !pick) beginPick();
-              }}
-            />
-          </View>
-        )}
+            </Animated.View>
+          )}
+          {multiFloor && (
+            <View
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Floor"
+              style={[
+                {
+                  backgroundColor: c.surface,
+                  borderRadius: 23,
+                  overflow: 'hidden',
+                },
+                shadow('floating', dark),
+              ]}
+            >
+              {floors.map((f) => {
+                const on = f.id === floorId;
+                return (
+                  <Tap
+                    key={f.id}
+                    scaleTo={0.92}
+                    accessibilityRole="radio"
+                    accessibilityLabel={f.label}
+                    accessibilityState={{ selected: on }}
+                    aria-checked={on}
+                    onPress={() => {
+                      if (on) return;
+                      haptic('tap');
+                      setFloorId(f.id);
+                      if (mode.kind === 'navigate') setFollow(false);
+                    }}
+                    style={{
+                      width: 46,
+                      height: 46,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 38,
+                        height: 38,
+                        borderRadius: 19,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: on ? c.text : 'transparent',
+                      }}
+                    >
+                      <T
+                        v="caption"
+                        weight="700"
+                        fixed
+                        color={on ? c.background : c.textMuted}
+                      >
+                        {shortFloor(f.label, f.level)}
+                      </T>
+                    </View>
+                  </Tap>
+                );
+              })}
+            </View>
+          )}
+          {zoomButtons && (
+            <View
+              style={[
+                {
+                  backgroundColor: c.surface,
+                  borderRadius: 23,
+                  overflow: 'hidden',
+                },
+                shadow('floating', dark),
+              ]}
+            >
+              {(
+                [
+                  ['plus', 'Zoom in', 0.8],
+                  ['minus', 'Zoom out', -0.8],
+                ] as const
+              ).map(([icon, label, by]) => (
+                <Tap
+                  key={icon}
+                  scaleTo={0.92}
+                  accessibilityLabel={label}
+                  onPress={() => camera({ kind: 'zoom', by })}
+                  style={{
+                    width: 46,
+                    height: 46,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Icon name={icon} size={20} color={c.text} stroke={2.2} />
+                </Tap>
+              ))}
+            </View>
+          )}
+          <Tap
+            accessibilityLabel={
+              flat ? '3D: show the map in 3D' : '2D: show a flat map'
+            }
+            scaleTo={0.92}
+            onPress={() => {
+              haptic('tap');
+              setFlat(!flat);
+            }}
+            style={[
+              {
+                width: 46,
+                height: 46,
+                borderRadius: 23,
+                backgroundColor: c.surface,
+                alignItems: 'center',
+                justifyContent: 'center',
+              },
+              shadow('floating', dark),
+            ]}
+          >
+            <T v="caption" weight="700" fixed>
+              {flat ? '3D' : '2D'}
+            </T>
+          </Tap>
+          <IconButton
+            icon="locate"
+            label={
+              live.running || navigating
+                ? follow
+                  ? 'Show whole floor'
+                  : 'Show my position'
+                : 'Find me'
+            }
+            size={46}
+            active={(navigating || live.running) && follow}
+            onPress={() => {
+              if (live.running && liveFloor) {
+                if (follow && !navigating) {
+                  setFollow(false);
+                  camera({ kind: 'fit' });
+                } else {
+                  setFloorId(liveFloor);
+                  setFollow(true);
+                }
+              } else if (navigating) setFollow(true);
+              else if (live.canLocate && locating !== 'busy') findMe();
+              // Nothing can find the walker here: let them say where they are.
+              else if (!live.canLocate && !pick) beginPick();
+            }}
+          />
+        </Animated.View>
+      )}
 
       {/* Bottom */}
       {pick ? (
@@ -2871,16 +3056,16 @@ function Experience({
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <View style={{ flex: 1 }}>
-              <T v="title" color={c.success}>
+              <T v="title" color={c.success} digits>
                 {formatDuration(remaining / WALK_SPEED)}
               </T>
               <T v="caption" color={c.textMuted}>
-                {formatDistance(remaining)} · arrive{' '}
+                {formatDistance(remaining)}, arrive{' '}
                 {arrivalClock(remaining / WALK_SPEED)}
                 {guidance === 'demo'
-                  ? ' · Preview'
+                  ? ' (preview)'
                   : guidance === 'live' && (liveSigma ?? 0) > 4
-                    ? ' · Approximate position'
+                    ? ' (approximate)'
                     : ''}
               </T>
             </View>
@@ -2926,7 +3111,18 @@ function Experience({
         <Arrived name={destination.name} onDone={end} bottom={insets.bottom} />
       ) : (
         <Sheet
-          key={mode.kind === 'search' ? 'browse' : mode.kind}
+          contentKey={mode.kind === 'place' ? mode.placeId : mode.kind}
+          label={
+            mode.kind === 'browse'
+              ? 'Places panel'
+              : mode.kind === 'search'
+                ? 'Search results panel'
+                : mode.kind === 'place'
+                  ? 'Place details panel'
+                  : 'Route panel'
+          }
+          height={fullSheet}
+          visible={covered}
           snaps={snaps}
           index={Math.min(sheetIndex, snaps.length - 1)}
           onIndex={setSheetIndex}
@@ -2996,6 +3192,80 @@ function Experience({
   );
 }
 
+/** While browsing, the screen follows the dot only once it has moved this far (m). */
+const BROWSE_MOVE_METRES = 0.3;
+
+const PlaceRow = memo(function PlaceRow({
+  place: p,
+  multiFloor,
+  hours,
+  distance,
+  onSelect,
+}: {
+  place: Place;
+  multiFloor: boolean;
+  hours: string | undefined;
+  distance: number | undefined;
+  onSelect: (placeId: string) => void;
+}) {
+  const { c } = useTheme();
+  const status = openingNow(hours);
+  return (
+    <Tap
+      accessibilityLabel={[
+        p.name,
+        p.floorLabel,
+        status?.text,
+        distance !== undefined
+          ? `${formatDuration(distance / WALK_SPEED).replace('<', 'under ')} walk, ${formatDistance(distance)}`
+          : null,
+        p.categoryLabel,
+      ]
+        .filter(Boolean)
+        .join(', ')}
+      onPress={() => onSelect(p.id)}
+      scaleTo={0.985}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 14,
+        paddingHorizontal: 20,
+        paddingVertical: 11,
+      }}
+    >
+      <Badge icon={p.icon} color={catColor(p.category)} size={38} />
+      <View style={{ flex: 1 }}>
+        <T v="callout" weight="600" lines={1}>
+          {p.name}
+        </T>
+        <T v="caption" color={c.textMuted} lines={1}>
+          {[multiFloor ? p.floorLabel : p.categoryLabel, status?.text]
+            .filter(Boolean)
+            .join(', ')}
+        </T>
+      </View>
+      {distance !== undefined && (
+        <View style={{ alignItems: 'flex-end' }}>
+          <T v="caption" weight="600">
+            {formatDuration(distance / WALK_SPEED)}
+          </T>
+          <T v="caption" color={c.textSubtle}>
+            {formatDistance(distance)}
+          </T>
+        </View>
+      )}
+    </Tap>
+  );
+});
+
+/** A link that opens for anyone: the visitor web app, or the installed app where there is one. */
+const shareLink = (venueId: string) => {
+  const base = apiBase() ?? (Platform.OS === 'web' ? location.origin : null);
+  return base
+    ? `${base}/v/${encodeURIComponent(venueId)}`
+    : `turnapp://venue/${encodeURIComponent(venueId)}`;
+};
+
 /** Compact floor button text: "G", "L1", "B1"… */
 function shortFloor(label: string, level: number) {
   if (/ground/i.test(label) || level === 0) return 'G';
@@ -3004,18 +3274,18 @@ function shortFloor(label: string, level: number) {
   return level < 0 ? `B${-level}` : `L${level}`;
 }
 
+/** Nearest places listed before "Show all": a building can list a hundred. */
+const LIST_FIRST = 25;
+
 function Section({ title }: { title: string }) {
   const { c } = useTheme();
   return (
     <T
-      v="micro"
-      color={c.textSubtle}
-      style={{
-        textTransform: 'uppercase',
-        paddingHorizontal: 20,
-        paddingTop: 18,
-        paddingBottom: 6,
-      }}
+      v="callout"
+      weight="600"
+      color={c.textMuted}
+      heading
+      style={{ paddingHorizontal: 20, paddingTop: 18, paddingBottom: 6 }}
     >
       {title}
     </T>
@@ -3030,8 +3300,7 @@ function Detail({ icon, text }: { icon: string; text: string }) {
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-        paddingHorizontal: 14,
-        paddingVertical: 12,
+        paddingVertical: 8,
       }}
     >
       <Icon name={icon} size={19} color={c.textMuted} />
@@ -3076,7 +3345,7 @@ function Arrived({
   const ring = useSharedValue(0);
   const tick = useSharedValue(0);
   useEffect(() => {
-    ring.value = withSpring(1, motion.spring.pop);
+    ring.value = withSpring(1, motion.spring.cheer);
     tick.value = withDelay(180, withTiming(1, { duration: 420 }));
   }, [ring, tick]);
   const ringStyle = useAnimatedStyle(() => ({

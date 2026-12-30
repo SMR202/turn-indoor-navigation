@@ -11,40 +11,49 @@ import type { FeatureCollection } from 'geojson';
 import { memo, useEffect, useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import {
-  blockData,
+  CameraRig,
   buildMapStyle,
   categoryImageId,
   composeStyle,
+  drawnAlong,
   DESTINATION_PIN_IMAGE,
   endpointData,
   fromLngLat,
+  gestureLeaves,
   markerData,
   metresPerPixel,
   MAP_CATEGORIES,
   ROUTE_ARROW_IMAGE,
   routeData,
-  sceneLngLatBounds,
-  selectionData,
-  stepBearing,
-  stepTowards,
+  RoomMotion,
+  samePose,
   toLngLat,
   userData,
-  zoomForMetresPerPixel,
+  type CameraPose,
   type DynamicSource,
+  type Scene,
 } from '@turn/map-scene';
 import { apiBase } from '../lib/api';
 import {
-  bearingFor,
+  cameraMove,
   DOT_TAP_PX,
-  DotAnimator,
-  FOLLOW_PITCH,
+  easeOut,
+  followDot,
   followPadding,
+  isTurned,
   MAX_ZOOM,
-  OVERVIEW_PITCH,
+  overview,
+  overviewTilt,
   PICK_NEAR_LAYERS,
   PICK_PX,
   PICK_ROOM_LAYERS,
   pickPlace,
+  restingDotY,
+  ROUTE_DRAW_MS,
+  sameDotFrame,
+  wantedView,
+  type CameraMove,
+  type DotFrame,
   type Map3DProps,
 } from './map3d-shared';
 
@@ -53,10 +62,28 @@ if (globalThis.location)
   setWorkerUrl(`${globalThis.location.origin}/maplibre/maplibre-gl-worker.mjs`);
 
 /**
- * Margin around a fitted floor, on top of the map's own padding (`setPadding` already keeps the
- * search bar and the sheet clear; MapLibre adds the two together).
+ * Changing floors: the floor being left stays for a moment as a picture and fades over the new one,
+ * so the eye can compare the two instead of seeing the map blink.
  */
-const FIT_MARGIN = { top: 14, bottom: 14, left: 28, right: 28 };
+function veil(m: MLMap) {
+  const from = m.getCanvas();
+  const parent = from.parentElement;
+  if (!parent) return;
+  const copy = document.createElement('canvas');
+  copy.width = from.width;
+  copy.height = from.height;
+  copy.setAttribute('aria-hidden', 'true');
+  copy.style.cssText =
+    'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transition:opacity 260ms cubic-bezier(0.2,0,0,1)';
+  // The GPU canvas can only be read in the same task that drew it.
+  m.redraw();
+  copy.getContext('2d')?.drawImage(from, 0, 0);
+  parent.appendChild(copy);
+  setTimeout(() => {
+    copy.style.opacity = '0';
+    setTimeout(() => copy.remove(), 300);
+  }, 60);
+}
 
 /** Where map labels and icons come from: the TURN server, else this web app's own copy. */
 function assetBase() {
@@ -77,7 +104,13 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     null,
   );
   const following = useRef(false);
-  const bearing = useRef<number | null>(null);
+  const rig = useRef(new CameraRig()).current;
+  const rooms = useRef<RoomMotion | null>(null);
+  rooms.current ??= new RoomMotion(props.scene);
+  /** The person has a hand on the map: the camera waits until they are done. */
+  const hand = useRef({ down: false, moved: false, last: -Infinity });
+  /** Metres of the route behind the dot, as drawn. */
+  const drawnWalk = useRef(0);
   const g = props.georef;
   const base = useMemo(
     () =>
@@ -97,16 +130,28 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     left: 0,
     right: 0,
   });
-  const fitZoom = () => {
-    const m = map.current;
-    if (!m) return 18;
-    const cam = m.cameraForBounds(sceneLngLatBounds(props.scene, g), {
-      padding: FIT_MARGIN,
-      bearing: g.bearingDeg,
-    });
-    return cam?.zoom ?? 18;
+  const size = () => {
+    const el = map.current?.getContainer();
+    return {
+      width: el?.clientWidth || 390,
+      height: el?.clientHeight || 800,
+    };
   };
-  const overviewPitch = () => (latest.current.flat ? 0 : OVERVIEW_PITCH);
+  const go = (move: CameraMove | null) => {
+    const m = map.current;
+    if (!m || !move) return;
+    m.easeTo({
+      ...(move.center ? { center: toLngLat(move.center, g) } : {}),
+      ...(move.zoom !== undefined ? { zoom: move.zoom } : {}),
+      ...(move.bearing !== undefined ? { bearing: move.bearing } : {}),
+      ...(move.pitch !== undefined ? { pitch: move.pitch } : {}),
+      padding: padding(),
+      duration: move.milliseconds,
+      easing: easeOut,
+      // Reduced motion is decided by us (`milliseconds` is 0 then).
+      essential: true,
+    });
+  };
   const setData = (id: DynamicSource | 'blocks', data: FeatureCollection) => {
     const m = map.current;
     if (!m || !loaded.current) return;
@@ -125,10 +170,18 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     const m = new MLMap({
       container: el,
       style: composeStyle(base, props.scene.palette),
-      bounds: sceneLngLatBounds(props.scene, g),
-      fitBoundsOptions: { padding: 24 },
-      bearing: g.bearingDeg,
-      pitch: overviewPitch(),
+      ...(() => {
+        const o = overview(props, {
+          width: parent.clientWidth || 390,
+          height: parent.clientHeight || 800,
+        });
+        return {
+          center: toLngLat(o.center, g),
+          zoom: o.zoom,
+          bearing: o.bearing,
+          pitch: o.pitch,
+        };
+      })(),
       maxZoom: MAX_ZOOM,
       maxPitch: 68,
       attributionControl: false,
@@ -137,8 +190,9 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
       fadeDuration: 150,
     });
     map.current = m;
-    // Inspectable from the browser console while developing.
-    if (__DEV__) (globalThis as { __turnMap?: MLMap }).__turnMap = m;
+    // Inspectable while developing, and by the motion checks (scripts/motion-check.cjs).
+    if (__DEV__ || '__turnDebug' in globalThis)
+      (globalThis as { __turnMap?: MLMap }).__turnMap = m;
     const loading = new Set<string>();
     const loadIcon = (id: string, placeholder: boolean) => {
       if (loading.has(id)) return;
@@ -166,22 +220,43 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     m.on('load', () => {
       loaded.current = true;
       const p = latest.current;
-      m.setPadding(padding());
-      m.fitBounds(sceneLngLatBounds(p.scene, g), {
-        padding: FIT_MARGIN,
-        bearing: g.bearingDeg,
-        pitch: overviewPitch(),
-        duration: 0,
+      const o = overview(p, size());
+      m.jumpTo({
+        center: toLngLat(o.center, g),
+        zoom: o.zoom,
+        bearing: o.bearing,
+        pitch: o.pitch,
+        padding: padding(),
       });
-      m.setMinZoom(Math.max(0, fitZoom() - 2));
+      m.setMinZoom(Math.max(0, o.zoom - 1.5));
       pushDynamic();
     });
-    // A gesture by the person ends following.
+    // While the camera follows the walker, each frame places it, and that would cancel a gesture
+    // before it starts: a hand on the map makes the camera wait (below).
+    const touch = (e: Event) => {
+      hand.current.last = performance.now();
+      if (e.type === 'pointerdown') hand.current.down = true;
+    };
+    const lift = () => {
+      if (!hand.current.down) return;
+      hand.current.down = false;
+      hand.current.last = performance.now();
+    };
+    el.addEventListener('pointerdown', touch, true);
+    el.addEventListener('wheel', touch, { capture: true, passive: true });
+    el.addEventListener('keydown', touch, true);
+    globalThis.addEventListener('pointerup', lift, true);
+    globalThis.addEventListener('pointercancel', lift, true);
     const userMoved = (e: { originalEvent?: unknown }) => {
-      if (e.originalEvent) latest.current.onGesture?.();
+      if (!e.originalEvent) return;
+      hand.current.last = performance.now();
+      hand.current.moved = true;
+      if (!following.current)
+        latest.current.onGesture?.(isTurned(m.getBearing(), latest.current));
     };
     m.on('dragstart', userMoved);
     m.on('rotatestart', userMoved);
+    m.on('rotateend', userMoved);
     m.on('pitchstart', userMoved);
     m.on('zoomstart', userMoved);
     m.on('moveend', () => {
@@ -225,6 +300,8 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     });
     return () => {
       loaded.current = false;
+      globalThis.removeEventListener('pointerup', lift, true);
+      globalThis.removeEventListener('pointercancel', lift, true);
       m.remove();
       el.remove();
       map.current = null;
@@ -238,6 +315,7 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     if (!m || shownBase.current === base) return;
     const swap = () => {
       shownBase.current = base;
+      if (!latest.current.reduceMotion) veil(m);
       m.setStyle(composeStyle(base, latest.current.scene.palette));
       m.once('styledata', () => pushDynamic());
     };
@@ -247,21 +325,9 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
 
   function pushDynamic() {
     const p = latest.current;
-    const selected = p.selectedPlace?.roomId ?? null;
-    const style = p.selectionStyle ?? 'lift';
-    setData('selection', selectionData(p.scene, selected, g, style));
-    setData(
-      'blocks',
-      blockData(
-        p.scene,
-        g,
-        style === 'floor' && selected
-          ? [...(p.openRooms ?? []), selected]
-          : (p.openRooms ?? []),
-        style === 'lift' ? selected : null,
-      ),
-    );
-    setData('route', routeData(p.route, p.walked ?? 0, g));
+    rooms.current!.setScene(p.scene);
+    aimRooms();
+    drawRoute();
     setData(
       'endpoints',
       endpointData(
@@ -281,8 +347,6 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
   }
   useEffect(pushDynamic, [
     props.selectedPlace,
-    props.route,
-    props.walked,
     props.routeStart,
     props.markers,
     props.user,
@@ -292,8 +356,92 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     props.selectionStyle,
   ]);
 
+  // Rooms rise and open over a few frames.
+  const roomFrame = useRef<number | null>(null);
+  const shownScene = useRef<Scene | null>(null);
+  function aimRooms() {
+    const p = latest.current;
+    const motion = rooms.current!;
+    // A floor that has just appeared shows its rooms as they are.
+    const fresh = shownScene.current !== p.scene;
+    shownScene.current = p.scene;
+    motion.aim(
+      {
+        open: p.openRooms ?? [],
+        selected: p.selectedPlace?.roomId ?? null,
+        style: p.selectionStyle ?? 'lift',
+      },
+      fresh || p.reduceMotion,
+    );
+    const draw = () => {
+      setData('blocks', motion.blocks(g));
+      setData('selection', motion.selection(g));
+    };
+    draw();
+    if (roomFrame.current !== null) return;
+    let last = performance.now();
+    const frame = () => {
+      const now = performance.now();
+      const moving = motion.step(Math.min(0.05, (now - last) / 1000));
+      last = now;
+      draw();
+      roomFrame.current = moving ? requestAnimationFrame(frame) : null;
+    };
+    roomFrame.current = requestAnimationFrame(frame);
+  }
+
+  // The route draws itself once, from the start towards the destination, when it is first shown.
+  const routeFrame = useRef<number | null>(null);
+  const routeDrawn = useRef(1);
+  function drawRoute() {
+    const p = latest.current;
+    setData(
+      'route',
+      routeData(p.route, drawnWalk.current, g, routeDrawn.current),
+    );
+  }
   useEffect(() => {
-    map.current?.setPadding(padding());
+    if (routeFrame.current !== null) cancelAnimationFrame(routeFrame.current);
+    routeFrame.current = null;
+    drawnWalk.current = props.walked ?? 0;
+    routeDrawn.current = 1;
+    if (props.route && !props.reduceMotion && !(props.walked ?? 0)) {
+      const start = performance.now();
+      const frame = () => {
+        const t = Math.min(1, (performance.now() - start) / ROUTE_DRAW_MS);
+        routeDrawn.current = easeOut(t);
+        drawRoute();
+        routeFrame.current = t < 1 ? requestAnimationFrame(frame) : null;
+      };
+      routeDrawn.current = 0;
+      routeFrame.current = requestAnimationFrame(frame);
+    }
+    drawRoute();
+  }, [props.route]);
+  useEffect(() => {
+    // With a live dot the line ends under the dot itself, frame by frame (below).
+    if (latest.current.liveDot && latest.current.liveVisible) return;
+    drawnWalk.current = props.walked ?? 0;
+    drawRoute();
+  }, [props.walked, props.liveVisible]);
+  useEffect(
+    () => () => {
+      if (roomFrame.current !== null) cancelAnimationFrame(roomFrame.current);
+      if (routeFrame.current !== null) cancelAnimationFrame(routeFrame.current);
+    },
+    [],
+  );
+
+  // The sheet took or gave back part of the map: what was in the middle glides to the new middle.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !loaded.current || following.current) return;
+    m.easeTo({
+      padding: padding(),
+      duration: latest.current.reduceMotion ? 0 : 380,
+      easing: easeOut,
+      essential: true,
+    });
   }, [props.insets.top, props.insets.bottom]);
 
   // The live dot: interpolated every frame; the camera follows it heading-up when asked.
@@ -304,49 +452,121 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
       return;
     }
     let lastFrame = performance.now();
-    const animator = new DotAnimator((f) => {
+    let shown: DotFrame | null = null;
+    let lastPose: CameraPose | null = null;
+    let followed: { x: number; y: number } | null = null;
+    const pose = (m: MLMap): CameraPose => {
+      const c = m.getCenter();
+      const pad = m.getPadding();
+      return {
+        ...fromLngLat([c.lng, c.lat], g),
+        bearing: m.getBearing(),
+        pitch: m.getPitch(),
+        zoom: m.getZoom(),
+        top: pad.top ?? 0,
+        bottom: pad.bottom ?? 0,
+        dotAt: 0.5,
+      };
+    };
+    const stop = followDot(live, (f) => {
       const m = map.current;
       dot.current = f ? { x: f.x, y: f.y, heading: f.heading } : null;
-      setData('user', userData(f, g));
       const now = performance.now();
-      const dt = now - lastFrame;
+      const dt = Math.min(0.1, (now - lastFrame) / 1000);
       lastFrame = now;
-      if (!m || !f || !following.current) return;
-      // The camera director says where to look; each frame eases a little of the way there.
-      const want = latest.current.followCamera;
-      const course = want?.courseRad ?? f.heading;
-      const cur = bearing.current ?? m.getBearing();
-      const next =
-        course !== null && course !== undefined
-          ? stepBearing(cur, bearingFor(course, g), dt)
-          : cur;
-      bearing.current = next;
-      const pitch = latest.current.flat ? 0 : (want?.pitchDeg ?? FOLLOW_PITCH);
-      const zoom = zoomForMetresPerPixel(want?.metresPerPixel ?? 0.045, g.lat);
+      if (!sameDotFrame(f, shown)) {
+        shown = f;
+        setData('user', userData(f, g));
+        const p = latest.current;
+        if (f && p.route && routeDrawn.current >= 1) {
+          const along = drawnAlong(p.route, f, p.walked ?? 0);
+          if (Math.abs(along - drawnWalk.current) > 0.01) {
+            drawnWalk.current = along;
+            drawRoute();
+          }
+        }
+      }
+      if (!m || !loaded.current || !f) return;
+      const wasFollowing = rig.engaged;
+      if (!following.current) {
+        if (wasFollowing) rig.release();
+        lastPose = null;
+        return;
+      }
+      const want = wantedView(latest.current, f);
+      const h = hand.current;
+      // A zoom the rig did not make is the person's, even when its first event was already handled.
+      if (
+        lastPose &&
+        Math.abs(m.getZoom() - Math.min(lastPose.zoom, m.getMaxZoom())) > 0.01
+      )
+        h.moved = true;
+      if (h.down || now - h.last < 140 || (h.moved && m.isMoving())) {
+        // Their turn. Dragging the walker out of view is a goodbye; a pinch is not.
+        // Measured from where the walker was when the hand took over: walking on is not a drag.
+        const s = m.project(toLngLat(followed ?? f, g));
+        const el = m.getContainer();
+        const off = Math.hypot(
+          s.x - el.clientWidth / 2,
+          s.y - restingDotY(el.clientHeight, want),
+        );
+        if (h.moved && lastPose && gestureLeaves(off)) {
+          following.current = false;
+          latest.current.onGesture?.(isTurned(m.getBearing(), latest.current));
+        }
+        return;
+      }
+      if (h.moved) {
+        h.moved = false;
+        rig.engage(pose(m));
+        rig.holdZoom(m.getZoom());
+      } else if (!wasFollowing) rig.engage(pose(m));
+      const next = rig.step(dt, f, want);
+      if (samePose(lastPose, next)) return;
+      lastPose = next;
+      followed = { x: f.x, y: f.y };
       m.jumpTo({
-        center: toLngLat(f, g),
-        bearing: next,
-        pitch: stepTowards(m.getPitch(), pitch, dt, 520),
-        zoom: stepTowards(m.getZoom(), zoom, dt, 620),
+        center: toLngLat(next, g),
+        bearing: next.bearing,
+        pitch: next.pitch,
+        zoom: next.zoom,
         padding: followPadding(
           m.getContainer().clientHeight,
-          latest.current.insets,
-          want?.dotAt,
+          { top: next.top, bottom: next.bottom },
+          next.dotAt,
         ),
       });
     });
-    animator.attach(live);
-    return () => animator.detach();
+    return stop;
   }, [props.liveDot, props.liveVisible, g]);
 
-  // Following is driven frame by frame above; leaving it settles back to the overview tilt.
+  // Zooming while followed happens around the walker, not around the fingers.
   useEffect(() => {
     const m = map.current;
     following.current = !!props.follow && !!props.liveVisible;
-    bearing.current = null;
+    if (!following.current) rig.release();
+    hand.current.moved = false;
+    if (!m) return;
+    const around = following.current ? { around: 'center' as const } : true;
+    m.scrollZoom.disable();
+    m.scrollZoom.enable(around);
+    // Re-arming the pinch would drop the fingers that have just taken the map over.
+    if (!hand.current.down) {
+      m.touchZoomRotate.disable();
+      m.touchZoomRotate.enable(around);
+    }
+  }, [props.follow, props.liveVisible]);
+
+  useEffect(() => {
+    const m = map.current;
     if (!m || !loaded.current || following.current) return;
-    m.easeTo({ pitch: overviewPitch(), padding: padding(), duration: 500 });
-  }, [props.follow, props.liveVisible, props.flat]);
+    m.easeTo({
+      pitch: overviewTilt(latest.current),
+      duration: latest.current.reduceMotion ? 0 : 420,
+      easing: easeOut,
+      essential: true,
+    });
+  }, [props.flat, props.reduceMotion]);
 
   // Camera commands from the screen.
   useEffect(() => {
@@ -354,49 +574,16 @@ export const VenueMap3D = memo(function VenueMap3D(props: Map3DProps) {
     const c = props.command;
     if (!m || !c) return;
     const run = () => {
-      if (c.kind === 'fit')
-        m.fitBounds(sceneLngLatBounds(props.scene, g), {
-          padding: FIT_MARGIN,
-          bearing: g.bearingDeg,
-          pitch: overviewPitch(),
-          duration: 600,
-        });
-      else if (c.kind === 'reset-bearing')
-        m.easeTo({
-          bearing: g.bearingDeg,
-          pitch: overviewPitch(),
-          duration: 500,
-        });
-      else if (c.kind === 'point')
-        m.easeTo({
-          center: toLngLat(c, g),
-          zoom: c.zoom
-            ? zoomForMetresPerPixel(1 / c.zoom, g.lat)
-            : Math.max(m.getZoom(), fitZoom() + 1.2),
-          padding: padding(),
-          duration: 600,
-        });
-      else if (c.points.length) {
-        const ll = c.points.map((p) => toLngLat(p, g));
-        const lngs = ll.map((l) => l[0]);
-        const lats = ll.map((l) => l[1]);
-        m.fitBounds(
-          [
-            [Math.min(...lngs), Math.min(...lats)],
-            [Math.max(...lngs), Math.max(...lats)],
-          ],
-          {
-            padding: { top: 44, bottom: 44, left: 44, right: 44 },
-            maxZoom: fitZoom() + 2.5,
-            bearing:
-              c.courseRad !== undefined && c.courseRad !== null
-                ? bearingFor(c.courseRad, g)
-                : m.getBearing(),
-            pitch: overviewPitch(),
-            duration: 650,
-          },
-        );
+      if (c.kind === 'zoom' && following.current && rig.engaged) {
+        rig.nudgeZoom(c.by);
+        return;
       }
+      go(
+        cameraMove(c, latest.current, size(), {
+          zoom: m.getZoom(),
+          bearing: m.getBearing(),
+        }),
+      );
     };
     if (loaded.current) run();
     else m.once('load', run);

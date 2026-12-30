@@ -1,6 +1,25 @@
 # Positioning workstream
 
-Updated: 2026-11-14.
+Updated: 2026-11-30.
+
+## Floor walk logs and floor replay — 2026-11-30 ([Plan 006](../../../plans/active/006-multi-floor-field-test.md))
+
+IMPLEMENTED: walk logs (`bleTraceRecordSchema`, still `schemaVersion: 1`; every new field is optional, so older logs validate) now carry `floorId` (top level, and on each fused, walking and landmark entry), `pressure` (each barometer sample exactly as `FloorChangeDetector` received it, with its `stepping` flag), `floorConfig` (the detector's settings) and `floorEvents` (every barometer change; beacon or route evidence that moved the leading floor or switched the map; the route's target floor at stairs and lifts; the walker's confirmation; each with the belief's probability and whether the map switched). `AssistedTracker` records them on the walk's clock. Its clock origin is now fixed at first use: before, the visitor app's first fused point was on the phone's absolute clock. With the venue given, it also saves walks without beacons (empty layout). Visitor app (JavaScript only, Expo SDK 57): builds bundled by `npm run demo` save one log per live session (so one per floor). The demo now also runs the test inbox on port 8083; its token is kept in `work/demo`. **Settings → Walk logs (test build) → Send walk logs** posts them to `work/test-inbox` with the test app's receipt check. Visitor builds record nothing. One-floor venues log pressure only, and only in test builds. `npm run replay:floors` replays the pressure through the detector with the log's settings, or `--set` / `--sweep` overrides, and prints the replayed changes next to the recorded decisions. `eval` and `analyze:ble` now replay each walk on its own floor's map and skip walks from another venue or floor.
+
+Validation: 13 new tests, synthetic data only:
+
+- Old and new logs validate.
+- A replay reproduces the recorded detector events exactly, also after a JSON round trip.
+- Sweeps work, and a replay uses the log's own storey height.
+- The tracker's clock and logs without beacons.
+- The inbox stores a floor log byte for byte.
+- The visitor app keeps an ending detector run out of the next floor's log, and deletes a log only after the computer's receipt.
+
+By hand, `replay:floors` reproduced a synthetic log exactly and ignored a door-sized pressure step. `eval` gives identical totals before and after the change on the 5 existing assisted walks. Typecheck, lint and docs links pass. Prettier passes with line endings ignored; this Windows checkout's CRLF files fail the plain check. Not run: no phone, no bundle, no walk log with pressure exists yet. EXPERIMENT RESULT: none.
+
+Limitations: a log replays exactly only if it began when the phone's detector did (a floor change or a fresh start). A beacon layout change mid-walk restarts the log but not the detector. Raw readings of other floors' beacons are not logged, only their effect on the belief.
+
+Next: Plan 006 §2 with `npm run demo`. After each phone's runs, tap Send walk logs, then run `npm run replay:floors` and sweep `threshold`, `settleSeconds` and `minRiseSeconds` against the run sheet.
 
 ## Floors, phone tiers, GPS entry — 2026-11-14 ([Plan 005](../../../plans/active/005-turn-masterplan-excellence.md))
 

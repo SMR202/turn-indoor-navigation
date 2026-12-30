@@ -6,3 +6,7 @@ export * from './geo';
 export * from './maplibre';
 export * from './camera';
 export * from './edits';
+export * from './spring';
+export * from './camera-rig';
+export * from './camera-fit';
+export * from './room-motion';

@@ -66,8 +66,12 @@ export type Preferences = {
   venueSetup: boolean;
   /** Offers and tips from the venue when you are near a place. */
   offers: boolean;
+  /** Buttons for zooming, for anyone who cannot or does not want to pinch. */
+  zoomButtons: boolean;
   /** Always draw the flat map and run the lighter filter (saves battery). */
   simpleMap: boolean;
+  /** A line on the venue screen with frame pacing and positioning time, for comparing phones. */
+  smoothnessMeter: boolean;
 };
 export const defaultPreferences: Preferences = {
   onboarded: false,
@@ -76,7 +80,9 @@ export const defaultPreferences: Preferences = {
   theme: 'system',
   voice: true,
   haptics: true,
+  zoomButtons: false,
   venueSetup: false,
   offers: true,
   simpleMap: false,
+  smoothnessMeter: false,
 };

@@ -75,7 +75,9 @@ export type CameraRequest =
       courseRad?: number | null;
     }
   /** Turn the map back to the venue's own "up" (and to the overview tilt). */
-  | { kind: 'reset-bearing' };
+  | { kind: 'reset-bearing' }
+  /** Zoom buttons: closer or further by this many zoom levels. */
+  | { kind: 'zoom'; by: number };
 export type CameraCommand = CameraRequest & { id: number };
 
 type Props = {
@@ -101,7 +103,7 @@ type Props = {
    * reported whenever the camera comes to rest: for "move the map under the pin" placement.
    */
   onCenterChange?: (p: P) => void;
-  onGesture?: () => void;
+  onGesture?: (turned?: boolean) => void;
   /** A tap on (or within a finger of) the live blue dot. */
   onDotTap?: () => void;
   /** Small labelled pins, such as "To Level 1" where the route changes floor. */
@@ -283,6 +285,18 @@ export const VenueMap = memo(function VenueMap(props: Props) {
     if (c.kind === 'fit' || c.kind === 'reset-bearing')
       animateTo(fit(null, size.w, size.h));
     else if (c.kind === 'points') animateTo(fit(c.points, size.w, size.h, 36));
+    else if (c.kind === 'zoom')
+      animateTo(
+        {
+          x: cx.value,
+          y: cy.value,
+          s: Math.min(
+            limits.value.maxS,
+            Math.max(cs.value * 2 ** c.by, limits.value.minS),
+          ),
+        },
+        260,
+      );
     else {
       const s = Math.min(
         limits.value.maxS,

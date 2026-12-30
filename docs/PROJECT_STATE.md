@@ -1,10 +1,34 @@
 # TURN project state
 
-Updated: 2026-11-14.
+Updated: 2026-12-30.
 
 ## Current milestone
 
 M0/M1/M2 and experimental PDR implemented. Current branch `codex/native-step-comparison` includes settled starts, labelled trials, native/manual count comparison, local history and one-tap LAN transfer. Fourteen inbox recordings were replayed; new sessions now use a versioned experimental motion filter. General localization accuracy remains unvalidated.
+
+## Launch — 2026-12-30 (Plan 008)
+
+[Plan 008](../plans/active/008-launch.md) is the plan of record; Plan 005 still sets the accuracy targets. `ios-dev-build` (buildings, walk logs) and `claude/turn-smoothness` are combined here. IMPLEMENTED ([ADR-0021](../decisions/0021-one-hosted-server.md)): password sign-in with invitations, limits, backups, retention, privacy page, one deployable server with Studio and the visitor web app, setup codes for phones, whole-building import, web-link QR codes, and a store variant of the visitor app. DECISION: visitors get the live position only after the venue switches it on in Studio (Settings) and publishes; until then the app shows steps. Development builds, private venues and phones with a setup code always have it.
+
+Fixed: the visitor app did not bundle after the smoothness work; waiting at the stairs moved the walker up a floor by itself; a map could hide another customer's venue.
+
+Validation: unit and API tests; in a headless browser against the production server build: invitation, password, new organisation and venue, building import, publish, setup code, then a visitor opening a printed link, choosing a place and starting guidance. Not validated: hosting, any physical phone, any building. Accuracy is still unmeasured.
+
+### Motion and accessibility pass (2026-12-30)
+
+IMPLEMENTED ([ADR-0022](../decisions/0022-one-motion-system.md)): one spring system for the dot, camera, rooms and sheet; following survives zooming; long buildings shown upright; opening status; zoom buttons; colours that reach 4.5:1 for text in both themes; screen reader labels, announcements, headings and keyboard use in the visitor app; labelled fields, dialogs that keep the keyboard focus, and a small-window layout in Studio.
+
+EXPERIMENT RESULT (one run each, headless browser with software rendering at 25 to 30 frames a second, demo venue, preview walk; `node scripts/motion-check.cjs <url>`):
+
+| Measure                                             | Before | After |
+| --------------------------------------------------- | ------ | ----- |
+| Unevenness of the dot's speed (deviation over mean) | 0.43   | 0.12  |
+| Largest jump of the view when the camera takes over | 29.3 m | 2.3 m |
+| Still following after zooming                       | no     | yes   |
+
+An axe-core scan (WCAG 2.2 A and AA rules plus best practices) of four visitor screens and thirteen Studio pages, light and dark, reports nothing except the experimental "label contains the visible text" rule on rows whose times are spoken in words. Automatic scans find only part of the problems: nobody has used either with VoiceOver or TalkBack yet. No phone has run this, so no claim about smoothness on phones or against other map apps can be made.
+
+Next action: the owner's items in Plan 008 (hosting, store accounts, testers, map permission).
 
 ## Product excellence — 2026-11-14 (Plan 005)
 

@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { api, ApiError, useApi } from '../api';
+import { href } from '../router';
 import { isStaff, useSession } from '../session';
-import { fmt, Icon, Modal, useToast } from '../ui';
+import { Field, fmt, Icon, Modal, useToast } from '../ui';
 
 type Member = {
   id: string;
@@ -19,7 +20,24 @@ export function TeamPage() {
   const members = useApi<Member[]>(orgId ? `/orgs/${orgId}/users` : null);
   const toast = useToast();
   const [adding, setAdding] = useState(false);
+  const [link, setLink] = useState<{ name: string; url: string } | null>(null);
   const canManage = staff || user.role === 'owner';
+  const showLink = (name: string, token: string) =>
+    setLink({
+      name,
+      url: `${location.origin}${location.pathname}${href.invite(token)}`,
+    });
+  const sendLink = async (m: Member) => {
+    try {
+      const r = await api<{ invite: string }>(
+        `/orgs/${orgId}/users/${m.id}/invite`,
+        { body: {} },
+      );
+      showLink(m.name, r.invite);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not make a link');
+    }
+  };
   const remove = async (m: Member) => {
     if (
       !window.confirm(`Remove ${m.name} (${m.email}) from this organisation?`)
@@ -47,6 +65,7 @@ export function TeamPage() {
           {staff && (
             <select
               className="select"
+              aria-label="Organisation"
               style={{ width: 240 }}
               value={orgId}
               onChange={(e) => setOrgId(e.target.value)}
@@ -73,7 +92,9 @@ export function TeamPage() {
               <th>Email</th>
               <th>Role</th>
               <th>Since</th>
-              <th />
+              <th>
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -106,12 +127,20 @@ export function TeamPage() {
                 <td className="muted">{fmt.date(m.created_at)}</td>
                 <td style={{ textAlign: 'right' }}>
                   {canManage && m.id !== user.id && (
-                    <button
-                      className="btn ghost sm danger"
-                      onClick={() => void remove(m)}
-                    >
-                      Remove
-                    </button>
+                    <>
+                      <button
+                        className="btn ghost sm"
+                        onClick={() => void sendLink(m)}
+                      >
+                        New password link
+                      </button>
+                      <button
+                        className="btn ghost sm danger"
+                        onClick={() => void remove(m)}
+                      >
+                        Remove
+                      </button>
+                    </>
                   )}
                 </td>
               </tr>
@@ -122,21 +151,62 @@ export function TeamPage() {
           <div className="empty">Nobody here yet.</div>
         )}
       </div>
-      <p className="subtle" style={{ marginTop: 12, fontSize: 12.5 }}>
-        Development server: new people sign in with their email on the sign-in
-        page. Production will send an invitation through single sign-on.
-      </p>
       {adding && (
         <AddPerson
           orgId={orgId}
           onClose={() => setAdding(false)}
-          onAdded={() => {
+          onAdded={(name, invite) => {
             setAdding(false);
+            showLink(name, invite);
             members.reload();
           }}
         />
       )}
+      {link && <LinkModal {...link} onClose={() => setLink(null)} />}
     </div>
+  );
+}
+
+function LinkModal({
+  name,
+  url,
+  onClose,
+}: {
+  name: string;
+  url: string;
+  onClose: () => void;
+}) {
+  const toast = useToast();
+  return (
+    <Modal
+      title={`Link for ${name}`}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          onClick={() =>
+            void navigator.clipboard
+              .writeText(url)
+              .then(() => toast('Link copied'))
+              .catch(() => toast('Select the link and copy it'))
+          }
+        >
+          Copy link
+        </button>
+      }
+    >
+      <p className="muted">
+        Send this to {name} yourself: TURN does not send emails. It lets them
+        choose a password, works once and ends after 7 days.
+      </p>
+      <input
+        className="input mono"
+        readOnly
+        aria-label="Invitation link"
+        value={url}
+        onFocus={(e) => e.target.select()}
+      />
+    </Modal>
   );
 }
 
@@ -147,18 +217,18 @@ function AddPerson({
 }: {
   orgId: string;
   onClose: () => void;
-  onAdded: () => void;
+  onAdded: (name: string, invite: string) => void;
 }) {
-  const toast = useToast();
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<'editor' | 'owner'>('editor');
   const [error, setError] = useState<string | null>(null);
   const add = async () => {
     try {
-      await api(`/orgs/${orgId}/users`, { body: { email, name, role } });
-      toast(`${name} added`);
-      onAdded();
+      const r = await api<{ invite: string }>(`/orgs/${orgId}/users`, {
+        body: { email, name, role },
+      });
+      onAdded(name, r.invite);
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Could not add');
     }
@@ -182,41 +252,40 @@ function AddPerson({
         </>
       }
     >
-      <div className="field">
-        <label>Name</label>
+      <Field label="Name">
         <input
           className="input"
           autoFocus
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-      </div>
-      <div className="field">
-        <label>Work email</label>
+      </Field>
+      <Field label="Work email">
         <input
           className="input"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
         />
-      </div>
-      <div className="field">
-        <label>Role</label>
+      </Field>
+      <Field label="Role">
         <div className="segmented">
           <button
             className={role === 'editor' ? 'on' : ''}
+            aria-pressed={role === 'editor'}
             onClick={() => setRole('editor')}
           >
-            Editor — prepares changes
+            Editor: prepares changes
           </button>
           <button
             className={role === 'owner' ? 'on' : ''}
+            aria-pressed={role === 'owner'}
             onClick={() => setRole('owner')}
           >
-            Owner — publishes and manages people
+            Owner: publishes and manages people
           </button>
         </div>
-      </div>
+      </Field>
       {error && <div className="banner">{error}</div>}
     </Modal>
   );

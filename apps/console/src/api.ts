@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { VenuePackage } from '@turn/venue-model';
 
-/** The TURN API runs beside the console on the same host (port 8090) unless VITE_TURN_API is set. */
+/**
+ * Studio is served by the TURN server itself, so the API is on the same address. In development
+ * the API runs beside it on port 8090.
+ */
 export const API_BASE: string =
   (import.meta.env.VITE_TURN_API as string | undefined) ??
-  `${location.protocol}//${location.hostname}:8090`;
+  (import.meta.env.DEV
+    ? `${location.protocol}//${location.hostname}:8090`
+    : location.origin);
 
 export type Role = 'staff' | 'owner' | 'editor';
 export type User = {
@@ -99,6 +104,8 @@ export type VenueContent = {
   rooms: Record<string, RoomEdit>;
   beacons: Beacon[];
   branding: { accent?: string };
+  /** Visitors get the moving dot (off until measured in the building). */
+  livePosition?: boolean;
   /** Where the venue sits on Earth and which way is north (ADR-0014). */
   georeference?: {
     lat: number;
@@ -197,15 +204,22 @@ export class ApiError extends Error {
   }
 }
 
-/** This computer's LAN address as seen by the API, so QR codes work on phones. */
-export let lanHost: string | null = null;
+export type ServerInfo = {
+  /** The computer's LAN address as seen by the API, so QR codes of a local server work on phones. */
+  lanHost: string | null;
+  /** Demo accounts sign in without a password (development servers only). */
+  devAuth: boolean;
+  /** The address visitors open on a hosted server. */
+  publicUrl: string | null;
+};
+export let serverInfo: ServerInfo = {
+  lanHost: null,
+  devAuth: false,
+  publicUrl: null,
+};
 export async function loadServerInfo() {
-  try {
-    const h = await api<{ lanHost: string | null }>('/health');
-    lanHost = h.lanHost;
-  } catch {
-    lanHost = null;
-  }
+  serverInfo = await api<ServerInfo>('/health').catch(() => serverInfo);
+  return serverInfo;
 }
 
 let token: string | null = localStorage.getItem('turn.token');
@@ -233,7 +247,9 @@ export async function api<T>(
   } catch {
     throw new ApiError(
       0,
-      `Cannot reach the TURN API at ${API_BASE}. Start it with "npm run api".`,
+      import.meta.env.DEV
+        ? `Cannot reach the TURN API at ${API_BASE}. Start it with "npm run api".`
+        : 'Cannot reach the TURN server. Check your connection and try again.',
       null,
     );
   }

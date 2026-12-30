@@ -162,6 +162,48 @@ export class ProximityDetector {
 }
 
 const poseSchema = z.object({ floorId: id, x: finite, y: finite });
+
+/**
+ * One floor decision while walking (ADR-0017, Plan 006): what a source said, and where the floor
+ * belief stood right after it. Recorded so floor-change thresholds can be tuned from real walks.
+ */
+export const floorLogEventSchema = z.object({
+  /** Seconds on the trace's clock. */
+  t: finite.min(0),
+  kind: z.enum(['barometer', 'beacons', 'confirmed', 'route']),
+  /**
+   * `barometer` and `beacons`: the floor the belief leads with after the event. `route`: the floor
+   * the route goes to from these stairs or lift. `confirmed`: the floor the walker chose.
+   */
+  floorId: id,
+  /** Barometer: storeys moved, positive up. */
+  floors: z.number().int().optional(),
+  /** Barometer: the height change measured (m). */
+  deltaMetres: finite.optional(),
+  /** Barometer: how long the change took (s). */
+  durationSeconds: finite.nonnegative().optional(),
+  via: z.enum(['stairs', 'lift', 'escalator', 'unknown']).optional(),
+  /** Barometer: the detector's 0–1 confidence that the change is whole storeys. */
+  confidence: finite.min(0).max(1).optional(),
+  /** The floor belief's probability of `floorId` after the event. */
+  probability: finite.min(0).max(1).optional(),
+  /** True when this event made the app switch the floor it shows (and start a new log). */
+  switched: z.boolean().optional(),
+});
+export type FloorLogEvent = z.infer<typeof floorLogEventSchema>;
+/** The floor detector's settings for a walk (`FloorChangeConfig`), so a replay starts from them. */
+export const floorConfigSchema = z.object({
+  floorHeight: finite.positive(),
+  threshold: finite.positive(),
+  quietSpeed: finite.positive(),
+  settleSeconds: finite.nonnegative(),
+  minRiseSeconds: finite.nonnegative(),
+  driftSeconds: finite.positive(),
+  staleSeconds: finite.positive(),
+});
+const monotonic = (list: { t: number }[] | undefined, slack = 0) =>
+  !list?.some((s, i) => i > 0 && s.t < list[i - 1]!.t - slack);
+
 /** Shadow trace: what beacons would have corrected, recorded without changing the navigation estimate. */
 export const bleTraceRecordSchema = z
   .object({
@@ -213,11 +255,41 @@ export const bleTraceRecordSchema = z
       )
       .max(2000),
     droppedSamples: finite.nonnegative(),
+    /**
+     * The floor the live position was on. A log covers one floor: when the app switches floor, the
+     * live session restarts and a new log begins. Absent in logs recorded before floors were logged.
+     */
+    floorId: id.optional(),
     /** Raw walking-sensor positions (assist mode), for offline replay and tuning. */
     pdr: z
-      .array(z.object({ t: finite.min(0), x: finite, y: finite }))
+      .array(
+        z.object({
+          t: finite.min(0),
+          x: finite,
+          y: finite,
+          floorId: id.optional(),
+        }),
+      )
       .max(20000)
       .optional(),
+    /**
+     * Barometer input to the floor detector, bounded (about 2 per second). `stepping` is what the
+     * detector was told (steps in the last couple of seconds), which separates stairs from a lift.
+     */
+    pressure: z
+      .array(
+        z.object({
+          t: finite.min(0),
+          pressureHPa: finite.min(300).max(1200),
+          stepping: z.boolean().optional(),
+        }),
+      )
+      .max(20000)
+      .optional(),
+    /** The floor detector's settings for this walk; defaults applied when absent. */
+    floorConfig: floorConfigSchema.optional(),
+    /** Floor decisions: barometer changes, beacon votes that moved the belief, route hints, taps. */
+    floorEvents: z.array(floorLogEventSchema).max(2000).optional(),
     /** User-confirmed ground-truth marks (evaluation only; they never move the estimate). */
     landmarks: z
       .array(
@@ -226,6 +298,7 @@ export const bleTraceRecordSchema = z
           id: id,
           x: finite,
           y: finite,
+          floorId: id.optional(),
           estimate: z.object({ x: finite, y: finite }).optional(),
         }),
       )
@@ -239,6 +312,7 @@ export const bleTraceRecordSchema = z
           x: finite,
           y: finite,
           sigma: finite.nonnegative(),
+          floorId: id.optional(),
         }),
       )
       .max(20000)
@@ -246,8 +320,10 @@ export const bleTraceRecordSchema = z
   })
   .superRefine((r, ctx) => {
     if (
-      r.samples.some((s, i) => i > 0 && s.t < r.samples[i - 1]!.t - 1e-6) ||
-      r.events.some((e, i) => i > 0 && e.t < r.events[i - 1]!.t)
+      !monotonic(r.samples, 1e-6) ||
+      !monotonic(r.events) ||
+      !monotonic(r.pressure) ||
+      !monotonic(r.floorEvents)
     )
       ctx.addIssue({
         code: 'custom',

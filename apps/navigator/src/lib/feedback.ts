@@ -1,5 +1,5 @@
-import { useEffect, useRef } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import { formatDistance, type Step } from './directions';
 
@@ -57,6 +57,48 @@ export function speak(text: string) {
   if (!Speech || !voiceOn) return;
   Speech.stop();
   Speech.speak(text, { rate: Platform.OS === 'ios' ? 0.52 : 1.0 });
+}
+/**
+ * Tells a screen reader about a change it cannot see coming (a new step, arrival, another floor).
+ * On the web a hidden live region is read; `speak` already covers phones with spoken directions on.
+ */
+export function announce(text: string) {
+  if (Platform.OS !== 'web') {
+    AccessibilityInfo.announceForAccessibility(text);
+    return;
+  }
+  const doc = globalThis.document;
+  if (!doc) return;
+  let el = doc.getElementById('turn-live');
+  if (!el) {
+    el = doc.createElement('div');
+    el.id = 'turn-live';
+    el.setAttribute('aria-live', 'polite');
+    el.style.cssText =
+      'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+    doc.body.appendChild(el);
+  }
+  el.textContent = text;
+}
+/** True while a screen reader is on (phones; browsers do not tell). */
+export function useScreenReader() {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    let alive = true;
+    void AccessibilityInfo.isScreenReaderEnabled().then(
+      (v) => alive && setOn(v),
+    );
+    const sub = AccessibilityInfo.addEventListener(
+      'screenReaderChanged',
+      setOn,
+    );
+    return () => {
+      alive = false;
+      sub.remove();
+    };
+  }, []);
+  return on;
 }
 export const voiceAvailable = hasSpeech;
 export const hapticsAvailable = hasHaptics;

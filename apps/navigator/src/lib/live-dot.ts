@@ -5,10 +5,26 @@ import {
   withTiming,
   type SharedValue,
 } from 'react-native-reanimated';
+import {
+  pointAlong,
+  projectOnPolyline,
+  stepSpring,
+  type Spring,
+} from '@turn/map-scene';
 import { DisplayPose, type DisplayMap } from '@turn/positioning-runtime';
 
 type P = { x: number; y: number };
 const TICK = 0.1;
+/** The direction beam settles in about a third of a second: quick, but no compass shiver. */
+const HEADING_OMEGA = 11;
+type Glide = {
+  points: P[];
+  from: number;
+  to: number;
+  along: number;
+  at: number;
+  seconds: number;
+};
 // The glide is position feedback, not decoration: keep it with the system's reduce-motion setting.
 const KEEP = ReduceMotion.Never;
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -50,10 +66,10 @@ export type DotSnapshot = {
 export const LOST_SIGMA_METRES = 10;
 
 /**
- * Drives the live blue dot. The display pose (route snapping, moves through doors, standing hold)
- * is stepped ten times a second on the JS thread; each step hands the UI thread a 120 ms linear
- * animation to the next point, so the dot glides continuously at frame rate. Screens get a coarse
- * position three times a second for progress and re-routing.
+ * Drives the live blue dot. The display pose (route snapping, moves through doors, standing hold,
+ * the walker's own pace) advances once per drawn frame by the real time that passed, and the map
+ * draws exactly that: nothing is interpolated twice and a late frame never bunches the motion up.
+ * Maps that animate on the UI thread, and screens, get the coarser steps they need.
  */
 export class LiveDot {
   readonly values: LiveDotValues = {
@@ -66,7 +82,15 @@ export class LiveDot {
     live: makeMutable(0),
   };
   private display = new DisplayPose();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private frame: number | null = null;
+  private lastFrame = 0;
+  private sinceTick = 0;
+  private readHeading: () => number | null = () => null;
+  private turn: Spring = { value: 0, velocity: 0 };
+  private drawnSigma = 2;
+  private glide: Glide | null = null;
+  /** A jump seen by a frame, kept for the slower listeners. */
+  private jumpedMetres: number | null = null;
   private shown: P | null = null;
   private lastSteps = -1;
   private ticks = 0;
@@ -91,6 +115,7 @@ export class LiveDot {
   }
   /** A filter estimate: `steps` tells walking updates apart, `fix` jumps (tap, QR, floor change). */
   update(p: P & { sigma: number }, steps: number, fix: boolean) {
+    this.glide = null;
     const walked = steps !== this.lastSteps;
     this.lastSteps = steps;
     this.display.update(p, performance.now() / 1000, walked, fix);
@@ -120,16 +145,53 @@ export class LiveDot {
       this.jumpListeners.delete(listener);
     };
   };
-  /** Starts animating; `heading` is read every tick (venue rad or null while unknown). */
+  /** Starts animating; `heading` is read every frame (venue rad or null while unknown). */
   run(heading: () => number | null) {
-    if (this.timer) return;
-    this.timer = setInterval(() => this.tick(heading()), TICK * 1000);
+    this.readHeading = heading;
+    if (this.frame !== null) return;
+    this.lastFrame = performance.now();
+    this.sinceTick = 0;
+    this.frame = requestAnimationFrame(this.loop);
+  }
+  /**
+   * Walks the dot along a line in a set time, eased at both ends: "Next step" shows the way to the
+   * next turn instead of dropping the dot there. A new glide starts from where the dot is.
+   */
+  glideAlong(points: P[], to: number, seconds: number) {
+    if (points.length < 2) return;
+    const near = this.glide?.along ?? to;
+    const from =
+      this.shown && this.glide?.points === points
+        ? near
+        : this.shown
+          ? projectOnPolyline(points, this.shown).along
+          : to;
+    const start = pointAlong(points, from);
+    if (
+      !this.shown ||
+      Math.hypot(start.x - this.shown.x, start.y - this.shown.y) > 1.5
+    ) {
+      // Another floor or another route: begin at its start.
+      this.glide = { points, from: to, to, along: to, at: 0, seconds: 0 };
+      return;
+    }
+    this.glide = {
+      points,
+      from,
+      to,
+      along: from,
+      at: 0,
+      seconds: Math.abs(to - from) < 0.05 ? 0 : seconds,
+    };
   }
   stop() {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    if (this.frame !== null) cancelAnimationFrame(this.frame);
+    this.frame = null;
+    this.glide = null;
+    this.jumpedMetres = null;
     this.values.visible.value = withTiming(0, { duration: 250 });
     this.shown = null;
+    this.ticked = null;
     this.lastSteps = -1;
     this.emitted = null;
     this.lost = false;
@@ -142,8 +204,8 @@ export class LiveDot {
     return {
       x: this.shown?.x ?? 0,
       y: this.shown?.y ?? 0,
-      sigma: this.sigma,
-      heading: this.unwrapped,
+      sigma: this.drawnSigma,
+      heading: this.turn.value,
       headingOn: this.headingKnown,
       live: this.tracking && !this.lost,
       visible: this.shown !== null,
@@ -175,7 +237,7 @@ export class LiveDot {
     this.watched = n;
     for (const w of this.watchers) w(n);
   }
-  /** Every display step (10 Hz), for maps that animate the dot themselves between steps. */
+  /** Every drawn frame, for maps that draw the dot themselves. */
   onStep = (listener: (s: DotSnapshot) => void) => {
     this.tickers.add(listener);
     listener(this.snapshot());
@@ -193,25 +255,79 @@ export class LiveDot {
       this.listeners.delete(listener);
     };
   }
-  private tick(heading: number | null) {
-    const p = this.display.step(TICK);
+  private loop = () => {
+    const now = performance.now();
+    // After a pause (the app was in the background) the dot carries on, it does not catch up.
+    const dt = Math.min(0.1, Math.max(0, (now - this.lastFrame) / 1000));
+    this.lastFrame = now;
+    this.advance(dt);
+    this.frame = requestAnimationFrame(this.loop);
+  };
+  /** One drawn frame. */
+  private advance(dt: number) {
+    const g = this.glide;
+    let p: P | null;
+    if (g) {
+      g.at += dt;
+      const t = g.seconds > 0 ? Math.min(1, g.at / g.seconds) : 1;
+      g.along =
+        g.from + (g.to - g.from) * (t * t * t * (t * (6 * t - 15) + 10));
+      const q = pointAlong(g.points, g.along);
+      p = { x: q.x, y: q.y };
+    } else p = this.display.step(dt);
     const jump = this.display.takeJump();
-    this.jumpNow = false;
+    this.jumpNow = jump !== null;
+    if (jump) this.jumpedMetres = jump.metres;
+    const first = this.shown === null;
+    if (p) this.shown = { x: p.x, y: p.y };
+    const heading = this.readHeading();
+    if (heading !== null) {
+      this.unwrapped += wrap(heading - this.unwrapped);
+      // The first direction, and one after a jump, is shown as it is.
+      this.turn =
+        first || !this.headingKnown || this.jumpNow
+          ? { value: this.unwrapped, velocity: 0 }
+          : stepSpring(this.turn, this.unwrapped, HEADING_OMEGA, dt);
+    }
+    this.drawnSigma +=
+      (this.sigma - this.drawnSigma) * (1 - Math.exp(-dt / 0.35));
+    if (Math.abs(this.sigma - this.drawnSigma) < 0.005)
+      this.drawnSigma = this.sigma;
+    if ((heading !== null) !== this.headingKnown) {
+      this.headingKnown = heading !== null;
+      this.values.headingOn.value = withTiming(this.headingKnown ? 1 : 0, {
+        duration: 400,
+      });
+    }
+    if (this.tickers.size) {
+      const snap = this.snapshot();
+      for (const t of this.tickers) t(snap);
+    }
+    this.sinceTick += dt;
+    if (this.sinceTick >= TICK || first || this.jumpNow) {
+      this.sinceTick = 0;
+      this.tick();
+    }
+  }
+  private ticked: P | null = null;
+  /** About ten times a second: UI-thread values, resting state and screens. */
+  private tick() {
+    const p = this.shown;
+    const v = this.values;
+    const jumped = this.jumpedMetres;
+    this.jumpedMetres = null;
     if (p) {
-      const v = this.values;
-      if (!this.shown) {
+      if (!this.ticked) {
         v.x.value = p.x;
         v.y.value = p.y;
         v.visible.value = withTiming(1, { duration: 300 });
-      } else if (jump) {
+      } else if (jumped !== null) {
         // A corrected position: reappear there instead of sliding through walls.
         v.visible.value = 0;
         v.x.value = p.x;
         v.y.value = p.y;
         v.visible.value = withTiming(1, { duration: 350 });
-        this.jumpNow = true;
-        for (const l of this.jumpListeners) l(jump.metres);
-      } else if (p.x !== this.shown.x || p.y !== this.shown.y) {
+      } else if (p.x !== this.ticked.x || p.y !== this.ticked.y) {
         const cfg = {
           duration: TICK * 1000 + 20,
           easing: Easing.linear,
@@ -220,37 +336,25 @@ export class LiveDot {
         v.x.value = withTiming(p.x, cfg);
         v.y.value = withTiming(p.y, cfg);
       }
-      this.shown = { x: p.x, y: p.y };
+      this.ticked = p;
     }
-    if (heading !== null) {
-      this.unwrapped += wrap(heading - this.unwrapped);
-      this.values.heading.value = withTiming(this.unwrapped, {
+    if (jumped !== null) for (const l of this.jumpListeners) l(jumped);
+    if (this.headingKnown)
+      v.heading.value = withTiming(this.turn.value, {
         duration: TICK * 1000 + 50,
         easing: Easing.linear,
         reduceMotion: KEEP,
       });
-    }
-    if ((heading !== null) !== this.headingKnown) {
-      this.headingKnown = heading !== null;
-      this.values.headingOn.value = withTiming(this.headingKnown ? 1 : 0, {
-        duration: 400,
-      });
-    }
-    this.notify(!this.watched?.visible && this.shown !== null);
-    if (this.tickers.size) {
-      const snap = this.snapshot();
-      for (const t of this.tickers) t(snap);
-    }
+    this.notify(!this.watched?.visible && p !== null);
     // Screens hear about real moves only, so a standing walker causes no re-renders.
-    const s = this.shown;
     const e = this.emitted;
     if (
       ++this.ticks % 3 === 0 &&
-      s &&
-      (!e || Math.hypot(s.x - e.x, s.y - e.y) >= 0.1)
+      p &&
+      (!e || Math.hypot(p.x - e.x, p.y - e.y) >= 0.1)
     ) {
-      this.emitted = s;
-      for (const l of this.listeners) l(s);
+      this.emitted = p;
+      for (const l of this.listeners) l(p);
     }
   }
 }

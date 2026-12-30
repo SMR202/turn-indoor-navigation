@@ -494,9 +494,17 @@ describe('client error reports', () => {
     ).not.toBe(200);
     expect((await app.request('/client-errors')).status).toBe(401);
     const owner = await login('owner@harbour.demo');
+    expect(
+      (
+        await app.request('/client-errors', {
+          headers: { Authorization: `Bearer ${owner}` },
+        })
+      ).status,
+    ).toBe(403);
+    const ops = await login('ops@turn.local');
     const list = (await (
       await app.request('/client-errors', {
-        headers: { Authorization: `Bearer ${owner}` },
+        headers: { Authorization: `Bearer ${ops}` },
       })
     ).json()) as { message: string }[];
     expect(list.map((e) => e.message)).toEqual(['boom']);

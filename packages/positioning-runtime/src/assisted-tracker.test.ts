@@ -7,6 +7,7 @@ vi.mock('react-native', () => ({
 vi.mock('expo', () => ({ requireOptionalNativeModule: () => null }));
 import { AssistedTracker } from './assisted-tracker';
 import {
+  DEFAULT_FLOOR_CHANGE,
   predictRssi,
   type BeaconPlacementSet,
   type BleTraceRecord,
@@ -155,4 +156,59 @@ it('records user-confirmed landmarks in the trace without moving the estimate', 
   expect(trace?.landmarks).toHaveLength(1);
   expect(trace?.landmarks?.[0]).toMatchObject({ id: 'door-1', x: 9, y: 5 });
   expect(trace?.landmarks?.[0]?.estimate).toBeDefined();
+});
+
+it('logs barometer samples and floor decisions on the walk clock, also without beacons', () => {
+  nowMs = 5000;
+  const saved: BleTraceRecord[] = [];
+  const tracker = new AssistedTracker({
+    floorId: 'f',
+    map,
+    placements: null,
+    platform: 'ios',
+    now: () => nowMs,
+    venue: { venueId: 'v', venueRevision: '1' },
+    save: (t) => saved.push(t),
+  });
+  // The walk's clock starts at its first record (5 s on the phone's clock), not at a beacon stream.
+  tracker.setPosition(3, 3, 0.5);
+  tracker.recordFloorConfig(DEFAULT_FLOOR_CHANGE);
+  tracker.recordPressure({ t: 4, pressureHPa: 950.3 }); // before the walk began
+  tracker.recordPressure({ t: 5.5, pressureHPa: 950.2, stepping: false });
+  tracker.recordPressure({ t: 6, pressureHPa: 950.1, stepping: true });
+  tracker.recordPressure({ t: 6, pressureHPa: 950.0, stepping: true }); // ignored by the detector too
+  tracker.recordPressure({ t: 6.5, pressureHPa: 20 }); // not a pressure
+  nowMs = 7000;
+  tracker.recordFloorEvent({ kind: 'beacons', floorId: 'g', probability: 0.7 });
+  // A barometer event keeps its sample's time, a moment before the beacon vote logged on arrival.
+  tracker.recordFloorEvent({
+    t: 6,
+    kind: 'barometer',
+    floorId: 'g',
+    floors: 1,
+    deltaMetres: 3.4,
+    via: 'stairs',
+    confidence: 0.9,
+    switched: true,
+  });
+  tracker.recordFloorEvent({ kind: 'route', floorId: 'g', probability: 1.5 }); // invalid: dropped
+  tracker.syncRaw(3, 3);
+  tracker.walk(4, 3);
+  const trace = tracker.finish();
+  expect(saved).toEqual([trace]);
+  expect(trace).toMatchObject({
+    floorId: 'f',
+    placements: { venueId: 'v', venueRevision: '1', beacons: [] },
+    floorConfig: DEFAULT_FLOOR_CHANGE,
+    pressure: [
+      { t: 0.5, pressureHPa: 950.2, stepping: false },
+      { t: 1, pressureHPa: 950.1, stepping: true },
+    ],
+    floorEvents: [
+      { t: 1, kind: 'barometer', floors: 1, switched: true },
+      { t: 2, kind: 'beacons', floorId: 'g', probability: 0.7 },
+    ],
+  });
+  expect(trace?.fused?.[0]).toMatchObject({ t: 0, floorId: 'f' });
+  expect(trace?.pdr?.[0]).toMatchObject({ t: 2, floorId: 'f' });
 });

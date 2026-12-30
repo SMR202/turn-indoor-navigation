@@ -1,9 +1,16 @@
 import {
+  Children,
+  cloneElement,
   createContext,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
+  useId,
+  useRef,
   useState,
+  type CSSProperties,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import {
@@ -133,10 +140,10 @@ export function StatusBadge({
 }) {
   if (venue.status === 'live')
     return (
-      <span className="badge live pulse">
+      <span className="badge live">
         <span className="dot" />
-        Live · v{venue.publishedVersion}
-        {venue.draftVersion ? ' · draft pending' : ''}
+        Live, version {venue.publishedVersion}
+        {venue.draftVersion ? ' (changes not published)' : ''}
       </span>
     );
   if (venue.status === 'draft')
@@ -153,18 +160,15 @@ export function Stat({
   label,
   value,
   delta,
-  icon,
 }: {
   label: string;
   value: ReactNode;
   delta?: ReactNode;
-  icon?: string;
 }) {
   return (
     <div className="card stat">
       <div className="spread">
         <span className="eyebrow">{label}</span>
-        {icon && <Icon name={icon} size={16} color="var(--c-text-subtle)" />}
       </div>
       <div className="value">{value}</div>
       {delta && <div className="delta">{delta}</div>}
@@ -183,13 +187,20 @@ export function Modal({
   onClose: () => void;
   footer?: ReactNode;
 }) {
-  useEscape(onClose);
+  const panel = useDialog(onClose);
   return (
     <div
       className="scrim"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="modal" role="dialog" aria-label={title}>
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        ref={panel}
+        tabIndex={-1}
+      >
         <div className="spread" style={{ marginBottom: 16 }}>
           <h2>{title}</h2>
           <button className="btn ghost sm" onClick={onClose} aria-label="Close">
@@ -225,7 +236,8 @@ export function Drawer({
   onClose: () => void;
   footer?: ReactNode;
 }) {
-  useEscape(onClose);
+  const panel = useDialog(onClose);
+  const heading = useId();
   return (
     <>
       <div
@@ -233,10 +245,17 @@ export function Drawer({
         style={{ background: 'rgba(11,18,32,0.18)' }}
         onMouseDown={onClose}
       />
-      <aside className="drawer" role="dialog">
+      <div
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={heading}
+        ref={panel}
+        tabIndex={-1}
+      >
         <header className="spread">
           <div>
-            <h2>{title}</h2>
+            <h2 id={heading}>{title}</h2>
             {subtitle && (
               <div className="muted" style={{ marginTop: 2 }}>
                 {subtitle}
@@ -249,17 +268,82 @@ export function Drawer({
         </header>
         <div className="content">{children}</div>
         {footer && <footer>{footer}</footer>}
-      </aside>
+      </div>
     </>
   );
 }
 
-function useEscape(fn: () => void) {
+const FOCUSABLE =
+  'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
+/** Keyboard behaviour of a dialog: Escape closes, Tab stays inside, focus returns on close. */
+function useDialog(onClose: () => void) {
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
   useEffect(() => {
-    const on = (e: KeyboardEvent) => e.key === 'Escape' && fn();
+    close.current = onClose;
+  });
+  useEffect(() => {
+    const el = panel.current!;
+    const before = document.activeElement as HTMLElement | null;
+    if (!el.contains(before)) el.focus();
+    const on = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close.current();
+      if (e.key !== 'Tab') return;
+      const all = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+        (x) => x.offsetParent !== null,
+      );
+      const first = all[0];
+      const last = all.at(-1);
+      if (!first || !last) return;
+      const at = document.activeElement;
+      if (e.shiftKey ? at === first || at === el : at === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener('keydown', on);
-    return () => window.removeEventListener('keydown', on);
-  }, [fn]);
+    return () => {
+      window.removeEventListener('keydown', on);
+      before?.focus?.();
+    };
+  }, []);
+  return panel;
+}
+
+/** A labelled control. One input, select or textarea is tied to its label; anything else is a group. */
+export function Field({
+  label,
+  children,
+  style,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+}) {
+  const id = useId();
+  const items = Children.toArray(children);
+  const at = items.findIndex(
+    (x) =>
+      isValidElement(x) &&
+      ['input', 'select', 'textarea'].includes(x.type as string),
+  );
+  if (at < 0)
+    return (
+      <div className="field" role="group" aria-labelledby={id} style={style}>
+        <span className="label" id={id}>
+          {label}
+        </span>
+        {children}
+      </div>
+    );
+  items[at] = cloneElement(items[at] as ReactElement<{ id: string }>, { id });
+  return (
+    <div className="field" style={style}>
+      <label htmlFor={id}>{label}</label>
+      {items}
+    </div>
+  );
 }
 
 type ToastAction = { label: string; run: () => void };
@@ -319,13 +403,14 @@ export function FloorPicker({
 }) {
   if (floors.length < 2) return null;
   return (
-    <div className="segmented" role="tablist" aria-label="Floor">
+    <div className="segmented" role="group" aria-label="Floor">
       {[...floors]
         .sort((a, b) => b.level - a.level)
         .map((f) => (
           <button
             key={f.id}
             className={f.id === value ? 'on' : ''}
+            aria-pressed={f.id === value}
             onClick={() => onChange(f.id)}
           >
             {f.label}

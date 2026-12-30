@@ -1,19 +1,12 @@
 import { router } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import {
-  Platform,
   RefreshControl,
   ScrollView,
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, {
-  FadeIn,
-  FadeInDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   bundledDemo,
@@ -31,130 +24,71 @@ export default function Home() {
   return prefs.onboarded ? <Venues /> : <Onboarding />;
 }
 
-const pages = [
-  {
-    title: 'Find your way inside.',
-    body: 'Search a venue, pick a place and follow a clear route — through halls, shops and floors.',
-  },
-  {
-    title: 'Your position stays on your phone.',
-    body: 'TURN works out where you are from motion and nearby venue beacons, on the device. No account and no location history.',
-  },
-  {
-    title: 'Motion, compass and Bluetooth.',
-    body: 'Live guidance asks for these when you start it: motion counts your steps, the compass knows which way you face, Bluetooth hears the venue’s beacons. Say no and you can still follow the route step by step.',
-  },
-  {
-    title: 'Start at a TURN code.',
-    body: 'Scan a TURN code at the entrance or on a sign to open the venue map and start from exactly where you stand.',
-  },
-];
-
+/**
+ * One screen, one choice. What TURN needs (motion, compass, Bluetooth) is asked for when live
+ * guidance starts, where the reason is plain; people in a corridor should not read four pages first.
+ */
 function Onboarding() {
   const { setPrefs } = usePrefs();
-  const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [page, setPage] = useState(0);
-  const scroller = useRef<ScrollView>(null);
-  const draw = useProgress('mark', 1100, 250);
-  const last = page === pages.length - 1;
+  const reduce = useReducedMotion();
+  const drawn = useProgress('mark', 900, 120);
+  const draw = reduce ? 1 : drawn;
   return (
-    <View
-      style={{
-        flex: 1,
-        backgroundColor: '#0B1220',
-        paddingTop: insets.top,
+    <ScrollView
+      role="main"
+      style={{ flex: 1, backgroundColor: '#0B1220' }}
+      contentContainerStyle={{
+        flexGrow: 1,
+        paddingTop: insets.top + 24,
         paddingBottom: insets.bottom + 16,
+        paddingHorizontal: 24,
+        alignItems: 'center',
       }}
     >
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-        <Mark size={112} tile="#0B1220" progress={draw} />
-        <Animated.View entering={FadeIn.delay(900).duration(500)}>
-          <T
-            v="micro"
-            color="#A3AAB6"
-            style={{ letterSpacing: 4, marginTop: 14 }}
-          >
-            TURN
-          </T>
-        </Animated.View>
-      </View>
-      <ScrollView
-        ref={scroller}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        onMomentumScrollEnd={(e) =>
-          setPage(Math.round(e.nativeEvent.contentOffset.x / width))
-        }
-        onScroll={
-          Platform.OS === 'web'
-            ? (e) => setPage(Math.round(e.nativeEvent.contentOffset.x / width))
-            : undefined
-        }
-        scrollEventThrottle={32}
-        style={{ flexGrow: 0 }}
-      >
-        {pages.map((p) => (
-          <View key={p.title} style={{ width, paddingHorizontal: 28, gap: 12 }}>
-            <T v="title" color="#F2F1EE">
-              {p.title}
-            </T>
-            <T v="body" color="#B9BFCA">
-              {p.body}
-            </T>
-          </View>
-        ))}
-      </ScrollView>
       <View
         style={{
-          flexDirection: 'row',
-          gap: 6,
-          paddingHorizontal: 28,
-          marginTop: 26,
-          marginBottom: 22,
+          flex: 1,
+          minHeight: 180,
+          alignItems: 'center',
+          justifyContent: 'center',
         }}
       >
-        {pages.map((_, i) => (
-          <Dot key={i} active={i === page} />
-        ))}
+        <Mark size={128} tile="#0B1220" progress={draw} />
       </View>
-      <View style={{ paddingHorizontal: 20 }}>
+      <View style={{ width: '100%', maxWidth: 440, gap: 12 }}>
+        <T v="display" color="#F4F5F8" heading>
+          Find your way inside
+        </T>
+        <T v="body" color="#C3CAD5">
+          Pick a place in the building and TURN walks you there, turn by turn.
+        </T>
+        <T v="body" color="#C3CAD5">
+          No account. Your position is worked out on this phone and stays on it.
+        </T>
         <Button
-          label={last ? 'Get started' : 'Continue'}
+          label="Scan a TURN code"
+          icon="qr"
+          style={{ marginTop: 16 }}
           onPress={() => {
-            if (last) setPrefs({ onboarded: true });
-            else {
-              scroller.current?.scrollTo({
-                x: (page + 1) * width,
-                animated: true,
-              });
-              setPage(page + 1);
-            }
+            setPrefs({ onboarded: true });
+            router.push('/scan');
           }}
         />
+        <Tap
+          onPress={() => setPrefs({ onboarded: true })}
+          style={{
+            minHeight: 52,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <T v="callout" weight="600" color="#F4F5F8">
+            Choose a venue
+          </T>
+        </Tap>
       </View>
-    </View>
-  );
-}
-
-function Dot({ active }: { active: boolean }) {
-  const w = useSharedValue(active ? 22 : 7);
-  useEffect(() => {
-    w.value = withTiming(active ? 22 : 7, { duration: 260 });
-  }, [active, w]);
-  const a = useAnimatedStyle(() => ({ width: w.value }));
-  return (
-    <Animated.View
-      style={[
-        {
-          height: 7,
-          borderRadius: 4,
-          backgroundColor: active ? '#F2F1EE' : '#3A4456',
-        },
-        a,
-      ]}
-    />
+    </ScrollView>
   );
 }
 
@@ -166,7 +100,7 @@ function Venues() {
   const { width } = useWindowDimensions();
   const cardW = Math.min(width, 640) - 40;
   return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
+    <View role="main" style={{ flex: 1, backgroundColor: c.background }}>
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + 12,
@@ -181,8 +115,7 @@ function Venues() {
         }
       >
         <View style={{ width: cardW }}>
-          <Animated.View
-            entering={FadeIn.duration(400)}
+          <View
             style={{
               flexDirection: 'row',
               alignItems: 'center',
@@ -202,20 +135,19 @@ function Venues() {
               icon="sliders"
               label="Settings"
               tone="sunken"
-              size={40}
+              size={44}
               onPress={() => router.push('/settings')}
             />
-          </Animated.View>
-          <Animated.View
-            entering={FadeInDown.delay(60).duration(450)}
-            style={{ marginTop: 26, gap: 6 }}
-          >
-            <T v="display">Where are you{'\n'}going today?</T>
+          </View>
+          <View style={{ marginTop: 26, gap: 6 }}>
+            <T v="display" heading>
+              Where are you{'\n'}going today?
+            </T>
             <T v="body" color={c.textMuted}>
               Indoor maps and step-by-step directions for the places you visit.
             </T>
-          </Animated.View>
-          <Animated.View entering={FadeInDown.delay(140).duration(450)}>
+          </View>
+          <View>
             <Tap
               onPress={() => router.push('/scan')}
               style={[
@@ -257,7 +189,7 @@ function Venues() {
                 color={dark ? '#3A4456' : '#A3AAB6'}
               />
             </Tap>
-          </Animated.View>
+          </View>
           <View
             style={{
               flexDirection: 'row',
@@ -267,28 +199,24 @@ function Venues() {
               marginBottom: 12,
             }}
           >
-            <T v="headline">Venues</T>
+            <T v="headline" heading>
+              Venues
+            </T>
             <T v="caption" color={catalog.online ? c.success : c.textSubtle}>
               {catalog.loading
                 ? 'Checking…'
                 : catalog.online
-                  ? '● Up to date'
-                  : 'Offline · saved venues'}
+                  ? 'Up to date'
+                  : 'Offline, showing saved venues'}
             </T>
           </View>
           <View style={{ gap: 14 }}>
-            {catalog.venues.map((v, i) => (
-              <Animated.View
-                key={v.id}
-                entering={FadeInDown.delay(200 + i * 70).duration(450)}
-              >
+            {catalog.venues.map((v) => (
+              <View key={v.id}>
                 <VenueCard venue={v} width={cardW} palette={map} />
-              </Animated.View>
+              </View>
             ))}
           </View>
-          <T v="caption" color={c.textSubtle} center style={{ marginTop: 28 }}>
-            TURN · indoor navigation
-          </T>
         </View>
       </ScrollView>
     </View>
@@ -308,9 +236,25 @@ function VenueCard({
   // Downloads (and caches) the published package so the card can show a real miniature.
   const state = useVenue(venue.id);
   const pkg = state.status === 'ready' ? state.bundle.pkg : null;
+  const facts = [
+    // Private test venues carry a technical note instead of an address.
+    /private|lan only/i.test(venue.address ?? '') ? null : venue.address,
+    `${venue.places} places`,
+    venue.floors > 1 ? `${venue.floors} floors` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <Tap
       scaleTo={0.985}
+      accessibilityLabel={[
+        venue.name,
+        facts,
+        venue.private ? 'Private' : null,
+        venue.id === bundledDemo.summary.id ? 'Demo venue' : null,
+      ]
+        .filter(Boolean)
+        .join(', ')}
       onPress={() =>
         router.push({ pathname: '/venue/[id]', params: { id: venue.id } })
       }
@@ -360,16 +304,7 @@ function VenueCard({
             {venue.name}
           </T>
           <T v="caption" color={c.textMuted} lines={1}>
-            {[
-              // Private test venues carry a technical note instead of an address.
-              /private|lan only/i.test(venue.address ?? '')
-                ? null
-                : venue.address,
-              `${venue.places} places`,
-              venue.floors > 1 ? `${venue.floors} floors` : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {facts}
           </T>
         </View>
         <View
@@ -382,7 +317,7 @@ function VenueCard({
             justifyContent: 'center',
           }}
         >
-          <Icon name="forward" size={17} color={c.accent} stroke={2.4} />
+          <Icon name="forward" size={17} color={c.accentText} stroke={2.4} />
         </View>
       </View>
     </Tap>

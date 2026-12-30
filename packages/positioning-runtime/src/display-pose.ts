@@ -13,8 +13,10 @@ export type DisplayOptions = {
   snapMetres: number;
   /** Largest animated speed (m/s); bigger jumps are teleports only after an explicit fix. */
   maxSpeed: number;
-  /** Smoothing time constant (seconds). */
+  /** How quickly the dot changes speed (seconds): below this it reads as sliding, above as a lurch. */
   tau: number;
+  /** While walking the dot runs this far behind the estimate (seconds), so it never has to stop. */
+  followSeconds: number;
   /** Treat the user as standing after this many seconds without walking. */
   standStillSeconds: number;
   /** While standing, ignore estimate moves smaller than this (metres). */
@@ -43,7 +45,8 @@ export type DisplayOptions = {
 export const DEFAULT_DISPLAY: DisplayOptions = {
   snapMetres: 2,
   maxSpeed: 2.5,
-  tau: 0.2,
+  tau: 0.18,
+  followSeconds: 0.55,
   standStillSeconds: 3,
   standDeadband: 0.6,
   routeBacktrack: 1.2,
@@ -124,6 +127,12 @@ export class DisplayPose {
   /** Polyline still to animate, starting at the shown point. */
   private path: P[] = [];
   private lastWalkAt = -Infinity;
+  /** Speed of the dot now, and the walker's own pace learned from the estimates (m/s). */
+  private speed = 0;
+  private pace = 0;
+  private paceAt: number | null = null;
+  /** Seconds of drawing since the last step; the walk is over when they add up. */
+  private sinceStep = Infinity;
   private route: P[] | null = null;
   /** Arc length along the route of the shown point while it is snapped, else null. */
   private routeS: number | null = null;
@@ -161,7 +170,10 @@ export class DisplayPose {
     walked: boolean,
     fix = false,
   ) {
-    if (walked) this.lastWalkAt = now;
+    if (walked) {
+      this.lastWalkAt = now;
+      this.sinceStep = 0;
+    }
     let target = est;
     let targetS: number | null = null;
     if (this.route) {
@@ -214,6 +226,8 @@ export class DisplayPose {
       this.shown = { ...target };
       this.routeS = targetS;
       this.path = [];
+      this.speed = 0;
+      this.paceAt = null;
     };
     if (!this.shown || fix) {
       jumpTo(
@@ -238,7 +252,31 @@ export class DisplayPose {
       );
       return;
     }
+    this.learnPace(path, length, now, walked);
     this.path = path;
+  }
+  /** The walker's pace: how much further ahead each estimate puts them, averaged over a second. */
+  private learnPace(path: P[], length: number, now: number, walked: boolean) {
+    const old = this.path;
+    const a = old[0];
+    const b = old[1];
+    const c = path[1]!;
+    const s = this.shown!;
+    // Turning back: the dot does not carry its speed the wrong way.
+    if (a && b && (b.x - a.x) * (c.x - s.x) + (b.y - a.y) * (c.y - s.y) < 0) {
+      this.speed *= 0.2;
+      this.pace = 0;
+    } else if (this.paceAt !== null && now > this.paceAt) {
+      const dt = now - this.paceAt;
+      const gained = Math.max(
+        0,
+        Math.min(this.opts.maxSpeed, (length - pathLength(old)) / dt),
+      );
+      // A correction is not a pace: only walking teaches it.
+      if (walked || gained < this.pace)
+        this.pace += (gained - this.pace) * (1 - Math.exp(-dt / 0.9));
+    }
+    this.paceAt = now;
   }
   /** Arc length of the target on the route (applied once the animation arrives). */
   private pendingS: number | null = null;
@@ -254,14 +292,19 @@ export class DisplayPose {
   }
   /** Advance the animation by dt seconds; returns the point to draw. */
   step(dt: number): P | null {
-    if (!this.shown || this.path.length < 2) return this.shown;
+    this.sinceStep += dt;
+    // The last step was a while ago: the walk is over, only what is left of the way remains.
+    if (this.sinceStep > 0.9) this.pace *= Math.exp(-dt / 0.2);
+    if (!this.shown || this.path.length < 2) {
+      this.speed *= Math.exp(-dt / this.opts.tau);
+      return this.shown;
+    }
     const remaining = pathLength(this.path);
     if (remaining < 0.005) {
       this.finish();
       return this.shown;
     }
-    const alpha = 1 - Math.exp(-dt / this.opts.tau);
-    let move = Math.min(remaining * alpha, this.opts.maxSpeed * dt, remaining);
+    let move = this.advance(dt, remaining);
     // Walk the polyline: corners and doors are followed, never cut.
     let p = this.path[0]!;
     let i = 1;
@@ -288,6 +331,24 @@ export class DisplayPose {
     else this.routeS = null;
     return this.shown;
   }
+  /**
+   * How far to move in this frame. Estimates arrive in steps (about two a second while walking); a
+   * dot that heads for each one lurches at every footfall. Instead it walks at the walker's own
+   * pace, a little behind the estimate, and only the difference corrects its speed.
+   */
+  private advance(dt: number, remaining: number) {
+    const { tau, followSeconds, maxSpeed } = this.opts;
+    const error = remaining - this.pace * followSeconds;
+    const walking = Math.min(1, this.pace / 0.4);
+    // Small errors are footfalls: correct them gently. Large ones are news.
+    const urgency = Math.max(0, Math.min(1, (Math.abs(error) - 0.7) / 1.2));
+    const gain = 2.6 - walking * (1 - urgency) * 1.5;
+    const want = Math.max(0, Math.min(maxSpeed, this.pace + error * gain));
+    this.speed += (want - this.speed) * (1 - Math.exp(-dt / tau));
+    // Ease onto the last point instead of running into it.
+    this.speed = Math.min(this.speed, maxSpeed, (remaining / 0.16) * 1.02);
+    return Math.min(remaining, this.speed * dt);
+  }
   private finish() {
     this.path = [];
     this.routeS = this.pendingS;
@@ -303,5 +364,9 @@ export class DisplayPose {
     this.lastWalkAt = -Infinity;
     this.candidate = null;
     this.jumped = null;
+    this.speed = 0;
+    this.pace = 0;
+    this.paceAt = null;
+    this.sinceStep = Infinity;
   }
 }

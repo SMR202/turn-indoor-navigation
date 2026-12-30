@@ -77,7 +77,7 @@ export function InstallSheet({
                 <div className="eyebrow">Beacon install sheet</div>
                 <h1 style={{ margin: '2px 0 0' }}>
                   {venueName}
-                  {floors.length > 1 ? ` · ${f.label}` : ''}
+                  {floors.length > 1 ? `, ${f.label}` : ''}
                 </h1>
               </div>
               <div className="subtle" style={{ textAlign: 'right' }}>

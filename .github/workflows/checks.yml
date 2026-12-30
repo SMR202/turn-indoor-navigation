@@ -17,3 +17,20 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run export:web
+  # The visitor app, TURN Studio and the server as they are hosted, started once and asked for pages.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the server image
+        run: docker build -t turn .
+      - name: Start it and ask for every page
+        run: |
+          docker run -d --name turn -p 8080:8080 \
+            -e TURN_PUBLIC_URL=https://turn.example -e TURN_CONTACT_EMAIL=help@turn.example turn
+          for i in $(seq 1 20); do curl -fs localhost:8080/health && break; sleep 1; done
+          for path in /health / /v/any-venue /studio/ /privacy /public/venues; do
+            curl -fsS -H 'Accept: text/html' -o /dev/null -w "%{http_code} $path\n" "localhost:8080$path"
+          done
+          docker stop -t 10 turn && docker logs turn

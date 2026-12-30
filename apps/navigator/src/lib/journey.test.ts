@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { lightMap } from '@turn/design';
 import { buildScene } from '@turn/map-scene';
-import { demoCentre } from '@turn/venue-model';
+import { demoCentre, mergeFloor } from '@turn/venue-model';
 import {
   landingOnFloor,
   planJourney,
@@ -41,6 +41,50 @@ describe('multi-floor journeys', () => {
     expect(lift.steps.find((s) => s.kind === 'level-up')!.text).toBe(
       'Take the lift up to Level 1',
     );
+  });
+  it('says one floor change for a climb through several floors', () => {
+    // The demo with a copy of Level 1 stacked on top as Level 2.
+    const l1 = demoCentre.floors.find((f) => f.id === 'level-1')!;
+    const l1Nodes = new Set(
+      demoCentre.nodes.filter((n) => n.floorId === l1.id).map((n) => n.id),
+    );
+    const { venue: three } = mergeFloor(
+      demoCentre,
+      {
+        ...demoCentre,
+        floors: [l1],
+        nodes: demoCentre.nodes.filter((n) => l1Nodes.has(n.id)),
+        edges: demoCentre.edges.filter(
+          (e) => l1Nodes.has(e.from) && l1Nodes.has(e.to),
+        ),
+        pois: demoCentre.pois.filter((p) => l1Nodes.has(p.nodeId)),
+        anchors: [],
+        testCourses: [],
+        connectors: [],
+      },
+      { floorId: 'level-2', label: 'Level 2', level: 2 },
+    );
+    const s3 = Object.fromEntries(
+      three.floors.map((f) => [f.id, buildScene(three, f.id, lightMap)]),
+    );
+    const top = three.pois.find(
+      (p) =>
+        three.nodes.find((n) => n.id === p.nodeId)!.floorId === 'level-2' &&
+        p.name === 'Harbour Cinema',
+    )!;
+    const j = planJourney(
+      three,
+      'entrance',
+      top.nodeId,
+      { stepFree: false },
+      s3,
+      'Harbour Cinema',
+    )!;
+    expect(j.legs.map((l) => l.floorId)).toEqual(['ground', 'level-2']);
+    const changes = j.steps.filter((s) => s.kind === 'level-up');
+    expect(changes.map((s) => s.text)).toEqual([
+      'Take the stairs up to Level 2',
+    ]);
   });
   it('locates a walker on the right floor along the journey', () => {
     const j = planJourney(

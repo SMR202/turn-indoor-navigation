@@ -1,6 +1,14 @@
 # Venue packages workstream
 
-Updated: 2026-11-06.
+Updated: 2026-11-30.
+
+## Buildings from single-floor exports — 2026-11-30
+
+DECISION: [ADR-0020](../../../decisions/0020-buildings-from-floor-exports.md). IMPLEMENTED: `buildBuilding` (`packages/venue-model/src/building/`): wall-sample ICP alignment onto a reference floor, positive building frame, `elevationMetres` per floor, stairs and lifts grouped into vertical cores by position (inferred landings for unlabelled floors, single-lift rule), connector edges, room-number level check, `supersedes`. `npm run building -- init <id> --floors <prefix> --reference <floor>` writes a manifest; `npm run building -- <id>` builds, checks every start-to-place route (also step-free) and writes a private report; `npm run building:migrate -- <id> [--apply]` moves beacon layouts (backup first). The API serves `work/private/buildings/*.json`, hides superseded floors from the list and answers their ids with `movedTo`; the visitor app opens the building at the same marker. A climb through several floors is one "Take the stairs up to Floor 4" step.
+
+EXPERIMENT RESULT (private FAST C block, this computer): 7 floors aligned onto C-F3 (C-F4 96% of walls within 0.5 m, others 52–67%, median gaps 0.07–0.24 m, rotation < 0.3°; scale corrections ×0.96–×1.21); 4 cores (lift B1→F5, three stair cores, 7 inferred landings to confirm); 868 of 868 routes, 576 step-free (no lift landing on the ground floor in the export). Browser check: route Ground floor → Floor 4 by stairs; an old C-F4 marker opens the building on Floor 4. The one C-F4 beacon moved to the building. Not yet walked on site.
+
+Next: site check (storey height, which stairs and lift stop where, the ground-floor lift landing, a taped corridor per floor) into the manifest; then A and B blocks (B-F1 and B-F2 are swapped: set their levels in the manifest); then the campus (ADR to come).
 
 ## Studio map edits; one building from separate floors — 2026-11-06
 

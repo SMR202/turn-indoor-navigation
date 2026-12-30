@@ -1,6 +1,14 @@
 # Mobile workstream
 
-Updated: 2026-11-14.
+Updated: 2026-12-30.
+
+## Store build of the visitor app — 2026-12-30 ([Plan 008](../../../plans/active/008-launch.md))
+
+IMPLEMENTED: `app.config.ts` production variant, `eas.json`, the beacon and motion module linked from `apps/mobile/modules` (the visitor app had none of its own), location text for iPhone, unused permissions blocked, printed links `/v/<venue>`, setup codes in Settings, the privacy link. The route's nudge at stairs counts once, so waiting there no longer changes the floor; storey height comes from the map. CI builds a release APK and starts it on an emulator.
+
+Not validated: any physical phone, and no iPhone build of this variant yet. Expo QR: this work was done in a cloud container that phones cannot reach; run `npm run platform` on a laptop for the launch QR.
+
+Next: install the CI APK on an Android phone and walk a venue with step-by-step guidance.
 
 ## Product excellence pass — 2026-11-14 ([Plan 005](../../../plans/active/005-turn-masterplan-excellence.md))
 

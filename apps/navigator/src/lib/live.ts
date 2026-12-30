@@ -17,6 +17,12 @@ import { postJson } from './api';
 import { rememberLearned } from './device-profile';
 import { shareOrientation } from './orientation';
 import { load, save } from './storage';
+import {
+  attachWalkRecorder,
+  detachWalkRecorder,
+  saveWalkLog,
+  walkLogsEnabled,
+} from './walk-logs';
 
 type P = { x: number; y: number };
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -74,6 +80,8 @@ export function useLiveSession(
   profile: DeviceProfile | null = null,
   /** Filter size for this phone's performance tier (Plan 005 §12). */
   particles: number | null = null,
+  /** Whether this venue offers a live position to this phone. */
+  offered = true,
 ) {
   const ref = useRef<LivePositioning | null>(null);
   const [state, setState] = useState<LiveStatus | null>(null);
@@ -97,11 +105,18 @@ export function useLiveSession(
   const sharedAt = useRef(0);
 
   const availableOn = useCallback(
-    (f: string) => liveAvailability(pkg, f),
-    [pkg],
+    (f: string) =>
+      offered
+        ? liveAvailability(pkg, f)
+        : {
+            available: false,
+            reason: 'Follow the steps and tap the arrow after each one.',
+          },
+    [pkg, offered],
   );
   const stop = useCallback(() => {
     ref.current?.stop();
+    if (ref.current) detachWalkRecorder(ref.current);
     ref.current = null;
     setState(null);
     setFloorId(null);
@@ -130,8 +145,11 @@ export function useLiveSession(
           .map((b) => ({ tag: b.tag, floorId: b.floorId })),
         ...(profileRef.current ? { profile: profileRef.current } : {}),
         ...(particlesRef.current ? { particles: particlesRef.current } : {}),
+        // Test builds keep a log of every walk, one per floor (Plan 006).
+        ...(walkLogsEnabled ? { save: saveWalkLog } : {}),
       });
       ref.current = live;
+      attachWalkRecorder(live, onFloor);
       setFloorId(onFloor);
       // A marked direction is the surest heading there is: learn the compass offset from it as
       // soon as the sensors settle, so the next start (and auto-locate) knows the direction.
@@ -247,7 +265,13 @@ export function useLiveSession(
     return () => sub.remove();
   }, [state?.phase, state?.message, start]);
 
-  useEffect(() => () => ref.current?.stop(), []);
+  useEffect(
+    () => () => {
+      ref.current?.stop();
+      if (ref.current) detachWalkRecorder(ref.current);
+    },
+    [],
+  );
 
   // A beacon added, moved or calibrated while live: continue from here with the new layout.
   const layoutKey = placements
@@ -315,12 +339,14 @@ export function useLiveSession(
     (): LiveHeading | null => ref.current?.heading() ?? null,
     [],
   );
+  /** How long each motion event took to handle lately (for the smoothness meter). */
+  const workTiming = useCallback(() => ref.current?.workTiming() ?? null, []);
   const usable = useMemo(
     () => placements.filter((b) => b.referenceRssi !== undefined),
     [placements],
   );
   /** Beacon-only position, when the venue has at least two beacons with a reference RSSI. */
-  const canLocate = Platform.OS !== 'web' && usable.length >= 2;
+  const canLocate = offered && Platform.OS !== 'web' && usable.length >= 2;
   const locate = useCallback(
     (waitMs = 6000) => locateWithBeacons(pkg, placementsRef.current, waitMs),
     [pkg],
@@ -340,6 +366,7 @@ export function useLiveSession(
     onFix,
     setRoute,
     heading,
+    workTiming,
     canLocate,
     locate,
     beaconCount: usable.length,

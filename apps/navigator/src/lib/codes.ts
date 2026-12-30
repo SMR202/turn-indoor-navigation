@@ -17,8 +17,16 @@ export function parseTurnCode(
     // not JSON
   }
   const m =
-    /(?:turnapp:\/\/venue\/|\/v\/)([a-z0-9-]{2,80})(?:\?anchor=([a-z0-9-]{1,80}))?/i.exec(
+    /(?:turnapp:\/\/venue\/|\/v\/)([a-z0-9-]{2,80})(?:\?anchor=([^&#\s]{1,200}))?/i.exec(
       raw,
     );
-  return m ? { venueId: m[1]!, anchorId: m[2] } : null;
+  if (!m) return null;
+  try {
+    return {
+      venueId: m[1]!,
+      anchorId: m[2] ? decodeURIComponent(m[2]) : undefined,
+    };
+  } catch {
+    return { venueId: m[1]! };
+  }
 }

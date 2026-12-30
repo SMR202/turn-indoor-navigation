@@ -10,6 +10,8 @@
  *
  * Pure and deterministic for a given seed. Coordinates are venue metres (x right, y up).
  */
+import { AreaIndex, WallIndex } from './map-index';
+
 export type FusionPoint = { x: number; y: number };
 export type FusionMap = {
   floorId: string;
@@ -116,42 +118,6 @@ function mulberry32(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-function cross(
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number,
-) {
-  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-}
-function segmentsIntersect(
-  a: FusionPoint,
-  b: FusionPoint,
-  c: FusionPoint,
-  d: FusionPoint,
-) {
-  const d1 = cross(a.x, a.y, b.x, b.y, c.x, c.y);
-  const d2 = cross(a.x, a.y, b.x, b.y, d.x, d.y);
-  const d3 = cross(c.x, c.y, d.x, d.y, a.x, a.y);
-  const d4 = cross(c.x, c.y, d.x, d.y, b.x, b.y);
-  return d1 * d2 < 0 && d3 * d4 < 0;
-}
-function inPolygon(x: number, y: number, polygon: FusionPoint[]) {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const pi = polygon[i]!,
-      pj = polygon[j]!;
-    if (
-      pi.y > y !== pj.y > y &&
-      x < ((pj.x - pi.x) * (y - pi.y)) / (pj.y - pi.y) + pi.x
-    )
-      inside = !inside;
-  }
-  return inside;
-}
-
 /** Angles tried, in order, when a step would cross a wall (rad): 20°, 40°, 60°. */
 const SLIDE_TURNS = [0.35, -0.35, 0.7, -0.7, 1.05, -1.05];
 const SLIDE_SIGMA = 0.45;
@@ -208,6 +174,9 @@ export class ParticleFusion {
   private rand: () => number;
   private spare: number | null = null;
   private readonly beacons = new Map<string, FusionBeacon>();
+  /** Walls near a move and polygons around a point, so a step does not test the whole floor. */
+  private readonly wallIndex: WallIndex;
+  private readonly areaIndex: AreaIndex;
   private bounds: { minX: number; maxX: number; minY: number; maxY: number };
   readonly config: FusionConfig;
   private resampled = 0;
@@ -215,7 +184,7 @@ export class ParticleFusion {
   private biasLimit = 1;
 
   constructor(
-    private readonly map: FusionMap,
+    map: FusionMap,
     beacons: FusionBeacon[],
     config: Partial<FusionConfig> = {},
   ) {
@@ -229,6 +198,8 @@ export class ParticleFusion {
     this.w = new Float64Array(this.n).fill(1 / this.n);
     this.rand = mulberry32(this.config.seed);
     for (const b of beacons) this.beacons.set(b.tag, b);
+    this.wallIndex = new WallIndex(map.walls);
+    this.areaIndex = new AreaIndex(map.walkable);
     const xs = map.walkable.flat().map((p) => p.x);
     const ys = map.walkable.flat().map((p) => p.y);
     this.bounds = {
@@ -253,12 +224,10 @@ export class ParticleFusion {
     return r * Math.cos(2 * Math.PI * v);
   }
   private walkable(x: number, y: number) {
-    return this.map.walkable.some((p) => inPolygon(x, y, p));
+    return this.areaIndex.contains(x, y);
   }
   private crossesWall(ax: number, ay: number, bx: number, by: number) {
-    const a = { x: ax, y: ay },
-      b = { x: bx, y: by };
-    return this.map.walls.some((w) => segmentsIntersect(a, b, w.from, w.to));
+    return this.wallIndex.crosses(ax, ay, bx, by);
   }
 
   /**
@@ -663,15 +632,12 @@ export class ParticleFusion {
   updateNear(x: number, y: number, sigma: number, wallFactor = 0.35) {
     const logw = new Float64Array(this.n);
     const lf = Math.log(wallFactor);
-    const b = { x, y };
     let best = -Infinity;
     for (let i = 0; i < this.n; i++) {
       const px = this.x[i]!,
         py = this.y[i]!;
       const d2 = (px - x) ** 2 + (py - y) ** 2;
-      let walls = 0;
-      for (const w of this.map.walls)
-        if (segmentsIntersect(b, { x: px, y: py }, w.from, w.to)) walls++;
+      const walls = this.wallIndex.count(x, y, px, py);
       logw[i] = -d2 / (2 * sigma * sigma) + walls * lf;
       best = Math.max(best, logw[i]!);
     }

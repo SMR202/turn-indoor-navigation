@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api';
-import { useToast } from '../ui';
+import { Field, useToast } from '../ui';
 import { OrientationCard } from './OrientationCard';
 import type { VenueCtx } from './Venue';
 
@@ -32,8 +32,10 @@ function VenueSettings({ venue, reload }: VenueCtx) {
   const [accent, setAccent] = useState(
     venue.content.branding.accent ?? '#2F5AF2',
   );
+  const [live, setLive] = useState(venue.content.livePosition === true);
   const [error, setError] = useState<string | null>(null);
   const dirty =
+    live !== (venue.content.livePosition === true) ||
     name !== venue.name ||
     address !== venue.address ||
     accent !== (venue.content.branding.accent ?? '#2F5AF2');
@@ -42,10 +44,10 @@ function VenueSettings({ venue, reload }: VenueCtx) {
     try {
       await api(`/venues/${venue.id}`, {
         method: 'PATCH',
-        body: { name, address, accent },
+        body: { name, address, accent, livePosition: live },
       });
       toast(
-        'Settings saved — the colour reaches visitors with the next publish',
+        'Settings saved. Colour and live position reach visitors with the next publish',
       );
       reload();
     } catch (e) {
@@ -56,24 +58,21 @@ function VenueSettings({ venue, reload }: VenueCtx) {
     <div className="split">
       <div className="card col" style={{ gap: 16 }}>
         <h2>Venue</h2>
-        <div className="field">
-          <label>Name</label>
+        <Field label="Name">
           <input
             className="input"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Address</label>
+        </Field>
+        <Field label="Address">
           <input
             className="input"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
           />
-        </div>
-        <div className="field">
-          <label>Brand colour</label>
+        </Field>
+        <Field label="Brand colour">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             {swatches.map((s) => (
               <button
@@ -104,6 +103,22 @@ function VenueSettings({ venue, reload }: VenueCtx) {
           <p className="subtle" style={{ fontSize: 12.5 }}>
             Used for the route, the visitor's dot and pins on this venue's map.
             Keep it dark enough to read on white.
+          </p>
+        </Field>
+        <div className="field">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={live}
+              onChange={(e) => setLive(e.target.checked)}
+            />
+            Show visitors their live position
+          </label>
+          <p className="subtle" style={{ fontSize: 12.5 }}>
+            Switch this on after the beacons are mounted and the position was
+            checked by walking the building. Until then visitors get
+            step-by-step directions. Phones with a setup code always have it,
+            for testing.
           </p>
         </div>
         <div className="row">

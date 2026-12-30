@@ -40,6 +40,7 @@ export function AnalyticsTab({ venue, scenes }: VenueCtx) {
             <button
               key={n}
               className={days === n ? 'on' : ''}
+              aria-pressed={days === n}
               onClick={() => setDays(n)}
             >
               {n} days
@@ -59,7 +60,6 @@ export function AnalyticsTab({ venue, scenes }: VenueCtx) {
           label="Visitors"
           value={d ? fmt.n(d.totals.sessions) : '—'}
           delta="App sessions"
-          icon="walk"
         />
         <Stat
           label="Routes started"
@@ -69,19 +69,16 @@ export function AnalyticsTab({ venue, scenes }: VenueCtx) {
               ? `${(d.totals.routes / d.totals.sessions).toFixed(2)} per visitor`
               : undefined
           }
-          icon="navigate"
         />
         <Stat
           label="Arrivals"
           value={d ? fmt.n(d.totals.arrivals) : '—'}
           delta="Reached the destination"
-          icon="flag"
         />
         <Stat
           label="Arrival rate"
           value={fmt.pct(d?.totals.completion)}
           delta="Arrivals ÷ routes started"
-          icon="check"
         />
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
@@ -153,7 +150,7 @@ export function AnalyticsTab({ venue, scenes }: VenueCtx) {
             {top && placeName(top.placeId) && (
               <Insight
                 icon="pin"
-                text={`${placeName(top.placeId)!.name} is the most requested destination — make sure its signage and hours are current.`}
+                text={`${placeName(top.placeId)!.name} is the most requested destination. Make sure its signage and hours are current.`}
               />
             )}
             {d?.failedSearches?.[0] && (
@@ -176,7 +173,7 @@ export function AnalyticsTab({ venue, scenes }: VenueCtx) {
             {d && d.totals.completion != null && d.totals.completion < 0.75 && (
               <Insight
                 icon="flag"
-                text={`Only ${fmt.pct(d.totals.completion)} of routes end in an arrival — check positioning coverage on the busiest routes.`}
+                text={`Only ${fmt.pct(d.totals.completion)} of routes end in an arrival. Check positioning coverage on the busiest routes.`}
               />
             )}
             {d && d.totals.sessions === 0 && (

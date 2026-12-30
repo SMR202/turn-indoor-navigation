@@ -11,6 +11,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.turn.app.dev",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSLocationWhenInUseUsageDescription": "TURN uses location only to hear the venue's indoor-navigation beacons while you use the app. Your position stays on this phone.",
         "NSBluetoothAlwaysUsageDescription": "TURN listens for the venue's indoor-navigation beacons to show where you are. Other Bluetooth devices are ignored."
       }
     },
@@ -22,10 +24,19 @@
         "monochromeImage": "./assets/adaptive-monochrome.png"
       },
       "permissions": [
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
         "android.permission.BLUETOOTH_SCAN",
         "android.permission.BLUETOOTH_CONNECT",
         "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
         "android.permission.HIGH_SAMPLING_RATE_SENSORS"
+      ],
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
       ]
     },
     "web": {
@@ -50,7 +61,8 @@
         {
           "motionPermission": "Allow TURN to follow your steps while you navigate indoors."
         }
-      ]
+      ],
+      "@maplibre/maplibre-react-native"
     ],
     "experiments": { "typedRoutes": false }
   }

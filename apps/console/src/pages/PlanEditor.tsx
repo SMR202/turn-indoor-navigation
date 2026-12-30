@@ -20,7 +20,7 @@ import {
   type VenuePackage,
 } from '@turn/venue-model';
 import { api, ApiError, type ImportReport, type Validation } from '../api';
-import { Icon, useToast } from '../ui';
+import { Field, Icon, useToast } from '../ui';
 import type { Floor } from './Venue';
 
 type P = { x: number; y: number };
@@ -873,8 +873,8 @@ export function PlanEditor({
             <button
               key={t.tool}
               className={tool === t.tool ? 'on' : ''}
-              title={`${t.hint} (${t.key})`}
               aria-pressed={tool === t.tool}
+              title={`${t.hint} (${t.key})`}
               onClick={() => {
                 setTool(t.tool);
                 setRectStart(null);
@@ -1168,8 +1168,7 @@ export function PlanEditor({
               </p>
               {scalePts.length === 2 && (
                 <>
-                  <div className="field">
-                    <label>Real distance between the two points (metres)</label>
+                  <Field label="Real distance between the two points (metres)">
                     <input
                       className="input"
                       autoFocus
@@ -1179,7 +1178,7 @@ export function PlanEditor({
                       onChange={(e) => setScaleMetres(e.target.value)}
                       onKeyDown={(e) => e.key === 'Enter' && applyScale()}
                     />
-                  </div>
+                  </Field>
                   <button
                     className="btn primary"
                     onClick={applyScale}
@@ -1203,8 +1202,7 @@ export function PlanEditor({
                   ? 'Room'
                   : KINDS.find((k) => k.kind === room.kind)!.label}
               </h3>
-              <div className="field">
-                <label>Name</label>
+              <Field label="Name">
                 <input
                   className="input"
                   value={room.name}
@@ -1213,9 +1211,8 @@ export function PlanEditor({
                   }
                   onChange={(e) => patchRoom(room.id, { name: e.target.value })}
                 />
-              </div>
-              <div className="field">
-                <label>What it is</label>
+              </Field>
+              <Field label="What it is">
                 <select
                   className="select"
                   value={room.kind}
@@ -1231,10 +1228,9 @@ export function PlanEditor({
                     </option>
                   ))}
                 </select>
-              </div>
+              </Field>
               {room.kind === 'room' && (
-                <div className="field">
-                  <label>Category</label>
+                <Field label="Category">
                   <select
                     className="select"
                     value={room.category ?? ''}
@@ -1253,7 +1249,7 @@ export function PlanEditor({
                         </option>
                       ))}
                   </select>
-                </div>
+                </Field>
               )}
               <p className="subtle">
                 {draft.scaled
@@ -1261,7 +1257,7 @@ export function PlanEditor({
                   : 'Set the scale to see its size.'}
                 {check.roomsWithoutDoor.includes(room.id) &&
                 draft.rooms.length > 1
-                  ? ' · No door yet: nobody can be routed here.'
+                  ? '. No door yet: nobody can be routed here.'
                   : ''}
               </p>
               <button className="btn danger" onClick={removeSelected}>
@@ -1271,8 +1267,7 @@ export function PlanEditor({
           ) : door ? (
             <section>
               <h3>Door</h3>
-              <div className="field">
-                <label>Width (metres)</label>
+              <Field label="Width (metres)">
                 <input
                   className="input"
                   type="number"
@@ -1289,7 +1284,7 @@ export function PlanEditor({
                     })
                   }
                 />
-              </div>
+              </Field>
               <p className="subtle">
                 {check.strayDoors.includes(door.id)
                   ? 'This door is not on a wall. Drag it onto one.'
@@ -1302,8 +1297,7 @@ export function PlanEditor({
           ) : place ? (
             <section>
               <h3>Place</h3>
-              <div className="field">
-                <label>Name</label>
+              <Field label="Name">
                 <input
                   className="input"
                   value={place.name}
@@ -1311,9 +1305,8 @@ export function PlanEditor({
                     patchPlace(place.id, { name: e.target.value })
                   }
                 />
-              </div>
-              <div className="field">
-                <label>Category</label>
+              </Field>
+              <Field label="Category">
                 <select
                   className="select"
                   value={place.category}
@@ -1329,7 +1322,7 @@ export function PlanEditor({
                       </option>
                     ))}
                 </select>
-              </div>
+              </Field>
               <button className="btn danger" onClick={removeSelected}>
                 Delete place
               </button>
@@ -1381,7 +1374,7 @@ export function PlanEditor({
                 <li>Name the rooms, then build</li>
               </ol>
               <p className="subtle">
-                {draft.rooms.length} rooms · {draft.doors.length} doors ·{' '}
+                {draft.rooms.length} rooms, {draft.doors.length} doors,{' '}
                 {draft.places.length} places
               </p>
             </section>

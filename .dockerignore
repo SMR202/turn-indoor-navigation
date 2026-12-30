@@ -1,0 +1,18 @@
+# Nothing private or generated may reach an image: only source goes in.
+.git
+.github
+**/node_modules
+**/dist
+**/.expo
+**/.env*
+**/*.pem
+**/*.key
+**/*.db
+work
+datasets
+coverage
+apps/mobile/android
+apps/mobile/ios
+apps/navigator/android
+apps/navigator/ios
+apps/mobile/src/config/venue.generated.json

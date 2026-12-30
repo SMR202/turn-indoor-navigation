@@ -6,6 +6,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 import type { MapPalette } from '@turn/design';
 import { categoryColors, placeCategories } from '@turn/design';
 import { toLngLat, type Georeference } from './geo';
+import { polylineLength, slicePolyline } from './route';
 import {
   centroid,
   LIFT_HEIGHT,
@@ -114,19 +115,25 @@ export function blockData(
   g: Georeference,
   open: Iterable<string> = [],
   lifted: string | null = null,
+  /** How far each room stands (0-1) while rooms open and close; full height when not listed. */
+  heights?: ReadonlyMap<string, number>,
 ): Collection {
   const skip = new Set(open);
   if (lifted) skip.add(lifted);
   return collection(
     scene.rooms
-      .filter((r) => r.block && !skip.has(r.id))
+      .filter((r) =>
+        r.block && heights
+          ? (heights.get(r.id) ?? 1) > 0.01
+          : r.block && !skip.has(r.id),
+      )
       .map((r): Feature => ({
         type: 'Feature',
         properties: {
           roomId: r.id,
           placeId: r.placeId ?? '',
           top: r.top,
-          h: r.blockHeight,
+          h: r.blockHeight * (heights?.get(r.id) ?? 1),
         },
         geometry: { type: 'Polygon', coordinates: [ring(r.polygon, g)] },
       })),
@@ -482,8 +489,17 @@ export function dynamicLayers(pal: MapPalette) {
       source: 'selection',
       filter: ['==', ['get', 'style'], 'lift'],
       paint: {
-        'fill-extrusion-color': pal.route,
-        'fill-extrusion-height': LIFT_HEIGHT,
+        // `k` runs from 0 to 1 while the room rises, taking its colour from block to accent.
+        'fill-extrusion-color': [
+          'interpolate',
+          ['linear'],
+          ['coalesce', ['get', 'k'], 1],
+          0,
+          ['to-color', ['get', 'top'], pal.block],
+          1,
+          pal.route,
+        ],
+        'fill-extrusion-height': ['coalesce', ['get', 'h'], LIFT_HEIGHT],
         'fill-extrusion-base': 0,
         'fill-extrusion-vertical-gradient': true,
       },
@@ -681,11 +697,18 @@ export const emptyCollection = (): Collection => collection([]);
 
 /** The route split at the walker: the part ahead (blue) and the part walked (muted). */
 export function routeData(
-  route: P[] | null,
+  fullRoute: P[] | null,
   walkedMetres: number,
   g: Georeference,
+  /** How much of the route is drawn yet (0-1), while it is first shown. */
+  drawn = 1,
 ): Collection {
-  if (!route || route.length < 2) return collection([]);
+  if (!fullRoute || fullRoute.length < 2) return collection([]);
+  const route =
+    drawn < 1
+      ? slicePolyline(fullRoute, 0, polylineLength(fullRoute) * drawn)
+      : fullRoute;
+  if (route.length < 2) return collection([]);
   const ahead: P[] = [];
   const walked: P[] = [];
   let acc = 0;
@@ -765,6 +788,32 @@ export function selectionData(
       geometry: { type: 'Polygon', coordinates: [ring(room.polygon, g)] },
     },
   ]);
+}
+
+/** Rooms on their way up to (or down from) being selected; see `RoomMotion`. */
+export function liftData(
+  scene: Scene,
+  g: Georeference,
+  lifts: ReadonlyMap<string, number>,
+): Feature[] {
+  const out: Feature[] = [];
+  for (const [id, k] of lifts) {
+    const room = scene.rooms.find((r) => r.id === id);
+    if (!room?.block || k <= 0.001) continue;
+    out.push({
+      type: 'Feature',
+      properties: {
+        style: 'lift',
+        roomId: room.id,
+        placeId: room.placeId ?? '',
+        top: room.top,
+        h: room.blockHeight + (LIFT_HEIGHT - room.blockHeight) * k,
+        k,
+      },
+      geometry: { type: 'Polygon', coordinates: [ring(room.polygon, g)] },
+    });
+  }
+  return out;
 }
 
 /** Markers such as placed beacons. */
