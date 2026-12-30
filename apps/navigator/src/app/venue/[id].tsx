@@ -1,3 +1,4 @@
+import { storeyHeight } from '@turn/positioning-core';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   memo,
@@ -672,6 +673,7 @@ function Experience({
   };
   const floorSense = useFloorSensing({
     floors: pkg.floors,
+    floorHeight: storeyHeight(pkg.floors),
     liveFloorId: live.running ? liveFloor : null,
     stepping: () => Date.now() - lastStepAt.current < 2500,
     votes: live.floorVotes,

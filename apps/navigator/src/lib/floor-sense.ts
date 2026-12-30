@@ -150,7 +150,7 @@ export function useFloorSensing(input: {
         b.heard(votes);
       }
       const expected = latest.current.expectedFloorId;
-      if (expected) b.expected(expected, 0.12);
+      if (expected) b.expected(expected);
       if (expected !== lastExpected) {
         lastExpected = expected;
         if (expected)

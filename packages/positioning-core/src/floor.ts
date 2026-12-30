@@ -224,6 +224,29 @@ export class FloorChangeDetector {
   }
 }
 
+/**
+ * The usual height of one storey in this building (m), from the floor heights on its map, or
+ * undefined when the map does not give them (the detector then uses its default).
+ */
+export function storeyHeight(
+  floors: readonly { level: number; elevationMetres?: number }[],
+): number | undefined {
+  const known = floors
+    .filter((f) => f.elevationMetres !== undefined)
+    .sort((a, b) => a.level - b.level);
+  const heights = known
+    .slice(1)
+    .map(
+      (f, i) =>
+        (f.elevationMetres! - known[i]!.elevationMetres!) /
+        (f.level - known[i]!.level),
+    )
+    // A wrong or missing height on the map must not break the detector.
+    .filter((h) => h >= 2.2 && h <= 9)
+    .sort((a, b) => a - b);
+  return heights[Math.floor((heights.length - 1) / 2)];
+}
+
 export type BeliefFloor = { id: string; level: number };
 export type FloorEstimate = {
   floorId: string;
@@ -239,12 +262,14 @@ export type FloorEstimate = {
  *   on one storey more or fewer.
  * - `heard` (beacons): floors whose strongest beacon is much weaker than the strongest overall
  *   lose weight.
- * - `expected` (route): a mild pull towards the floor the route goes to, used at stairs and lifts.
+ * - `expected` (route): one mild pull towards the floor the route goes to, at stairs and lifts.
  * - `confirmed` (the walker said so, or a code was scanned): near certainty.
  */
 export class FloorBelief {
   private readonly floors: BeliefFloor[];
   private p: number[];
+  /** Floors the route has already pulled towards since the walker last changed floor. */
+  private readonly pulled = new Set<string>();
 
   constructor(floors: BeliefFloor[], startFloorId?: string, certainty = 0.9) {
     this.floors = [...floors].sort((a, b) => a.level - b.level);
@@ -268,6 +293,7 @@ export class FloorBelief {
 
   /** The barometer measured a move of `floors` storeys (signed) with this confidence (0–1). */
   moved(floors: number, confidence = 0.85) {
+    this.pulled.clear();
     const n = this.p.length;
     const c = Math.max(0.3, Math.min(0.97, confidence));
     const kernel = new Map<number, number>([[floors, c]]);
@@ -310,10 +336,15 @@ export class FloorBelief {
     this.normalise();
   }
 
-  /** The route goes to this floor from here (the walker is at stairs or a lift). */
-  expected(floorId: string, strength = 0.25) {
+  /**
+   * The route goes to this floor from here (the walker is at stairs or a lift). It counts once,
+   * however often it is called: standing at the stairs longer is not evidence of having climbed,
+   * so a route alone never moves the walker to another floor.
+   */
+  expected(floorId: string, strength = 0.8) {
     const i = this.floors.findIndex((f) => f.id === floorId);
-    if (i < 0) return;
+    if (i < 0 || this.pulled.has(floorId)) return;
+    this.pulled.add(floorId);
     this.p = this.p.map((p, j) => p * (j === i ? 1 + strength : 1));
     this.normalise();
   }
@@ -322,6 +353,7 @@ export class FloorBelief {
   confirmed(floorId: string) {
     const i = this.floors.findIndex((f) => f.id === floorId);
     if (i < 0) return;
+    this.pulled.clear();
     const n = this.p.length;
     this.p = this.p.map((_, j) =>
       j === i ? 0.97 : n > 1 ? 0.03 / (n - 1) : 0,
