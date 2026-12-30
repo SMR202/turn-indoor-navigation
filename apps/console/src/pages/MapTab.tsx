@@ -51,7 +51,33 @@ export function MapTab({
   const importFile = async (f: File) => {
     setError(null);
     try {
-      const geojson = JSON.parse(await f.text()) as unknown;
+      const geojson = JSON.parse(await f.text()) as {
+        schemaVersion?: number;
+        floors?: unknown[];
+        nodes?: unknown[];
+      };
+      // A whole building from TURN-Mapper: floors, paths, stairs and lifts already joined.
+      if (geojson.schemaVersion && geojson.floors && geojson.nodes) {
+        if (
+          floors.length &&
+          !window.confirm(
+            `Replace the whole map of ${venue.name} with this file? It becomes a draft: visitors keep the published map until you publish.`,
+          )
+        )
+          return;
+        const { validation } = await api<{ validation: Validation }>(
+          `/venues/${venue.id}/package`,
+          { method: 'PUT', body: geojson },
+        );
+        setReport(null);
+        toast(
+          validation.ok
+            ? `Building imported with ${geojson.floors.length} floors — ready to publish`
+            : 'Building imported as a draft — see the problems under Publish',
+        );
+        reload();
+        return;
+      }
       const r = await api<{ report: ImportReport; validation: Validation }>(
         `/venues/${venue.id}/import`,
         {
@@ -419,10 +445,11 @@ export function MapTab({
           >
             <Icon name="layers" size={24} color="var(--c-accent)" />
             <div style={{ fontWeight: 600, marginTop: 8 }}>
-              Drop a .geojson file or click to browse
+              Drop a map file or click to browse
             </div>
             <div className="subtle" style={{ fontSize: 12.5, marginTop: 2 }}>
-              Pixels or metres · one file per floor
+              A whole building (venue.package.json from TURN-Mapper), or one
+              .geojson file per floor
             </div>
             <input
               ref={file}

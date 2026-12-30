@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   api,
+  ApiError,
   hasToken,
   loadServerInfo,
+  serverInfo,
   setToken,
   useApi,
   type Org,
@@ -11,33 +13,48 @@ import {
 } from './api';
 import { HomePage } from './pages/Home';
 import { OpsPage, OrgsPage } from './pages/Ops';
-import { SignIn } from './pages/SignIn';
+import { ChoosePassword, SignIn } from './pages/SignIn';
 import { TeamPage } from './pages/Team';
 import { VenuePage } from './pages/Venue';
-import { href, useRoute, type VenueTab } from './router';
+import { go, href, useRoute, type VenueTab } from './router';
 import { SessionCtx, isStaff, useSession, type Session } from './session';
 import { Icon, Mark, ToastProvider } from './ui';
 
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
-  const [checking, setChecking] = useState(hasToken());
+  const [checking, setChecking] = useState(true);
+  const route = useRoute();
   const signOut = () => {
+    void api('/auth/logout', { body: {} }).catch(() => undefined);
     setToken(null);
     setSession(null);
   };
   const load = () =>
     loadServerInfo()
-      .then(() => api<{ user: User; orgs: Org[] }>('/me'))
-      .then((me) => setSession({ ...me, signOut }))
-      .catch(() => setToken(null))
+      .then(() => (hasToken() ? api<{ user: User; orgs: Org[] }>('/me') : null))
+      .then((me) => me && setSession({ ...me, signOut }))
+      .catch((e) => {
+        // Only a refused session is forgotten: a server that does not answer is no reason to.
+        if (e instanceof ApiError && e.status === 401) setToken(null);
+      })
       .finally(() => setChecking(false));
   useEffect(() => {
-    if (hasToken()) void load();
+    void load();
   }, []);
   if (checking) return <div className="empty">Loading…</div>;
   return (
     <ToastProvider>
-      {session ? (
+      {route.name === 'invite' ? (
+        <ChoosePassword
+          key={route.token}
+          token={route.token}
+          onSignedIn={(token) => {
+            setToken(token);
+            go(href.home);
+            void load();
+          }}
+        />
+      ) : session ? (
         <SessionCtx.Provider value={session}>
           <Shell />
         </SessionCtx.Provider>
@@ -239,9 +256,11 @@ function Shell() {
             )}
           </div>
           <div style={{ marginLeft: 'auto' }} className="row">
-            <span className="badge">
-              <Icon name="lock" size={12} /> Development sign-in
-            </span>
+            {serverInfo.devAuth && (
+              <span className="badge">
+                <Icon name="lock" size={12} /> Development server
+              </span>
+            )}
           </div>
         </div>
         {route.name === 'home' && (

@@ -8,6 +8,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { demoCentre } from '@turn/venue-model';
 import { createApp, createInvite } from './app';
 import { readConfig } from './config';
 import { openDb, type Db } from './db';
@@ -202,6 +203,50 @@ describe('phones that set up beacons', () => {
     expect(
       (await send(path, layout, { method: 'PUT', setup: phone.token })).status,
     ).toBe(403);
+  });
+});
+
+describe('a whole building imported from TURN-Mapper', () => {
+  it('becomes this venue’s draft, and cannot take over another customer’s venue', async () => {
+    const staff = await signUp('usr_ops');
+    const org = await read<{ id: string }>(
+      send('/orgs', { name: 'Rival', plan: 'pilot' }, { token: staff }),
+    );
+    const venue = await read<{ id: string }>(
+      send(
+        '/venues',
+        { orgId: org.id, name: 'Rival Mall', address: '' },
+        { token: staff },
+      ),
+    );
+    const path = `/venues/${venue.id}/package`;
+    const put = (body: unknown) =>
+      send(path, body, { token: staff, method: 'PUT' });
+    expect(
+      (await put({ schemaVersion: 1, floors: [], nodes: [] })).status,
+    ).toBe(422);
+    expect((await send(path, undefined, { token: staff })).status).toBe(404);
+    const saved = await put({
+      ...demoCentre,
+      venueId: 'made-by-the-mapper',
+      supersedes: ['turn-demo-centre'],
+    });
+    expect(saved.status).toBe(200);
+    expect(
+      (await send(`/venues/${venue.id}/publish`, {}, { token: staff })).status,
+    ).toBe(200);
+    const shown = await read<{ package: { venueId: string } }>(
+      send(`/public/venues/${venue.id}`),
+    );
+    expect(shown.package.venueId).toBe(venue.id);
+    const theirs = await read<{ movedTo?: string }>(
+      send('/public/venues/turn-demo-centre'),
+    );
+    expect(theirs.movedTo).toBeUndefined();
+    const catalog = await read<{ id: string }[]>(send('/public/venues'));
+    expect(catalog.map((v) => v.id).sort()).toEqual(
+      [venue.id, 'turn-demo-centre'].sort(),
+    );
   });
 });
 

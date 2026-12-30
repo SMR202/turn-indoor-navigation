@@ -90,6 +90,7 @@ import { useFloorSensing } from '../../lib/floor-sense';
 import { searchPlaces, suggestions } from '../../lib/search';
 import { OfferEngine, type Offer, type OfferMemory } from '../../lib/offers';
 import { placementsFor, useBeaconLayout } from '../../lib/beacons';
+import { useSetupAccess } from '../../lib/setup-access';
 import { useLiveSession } from '../../lib/live';
 import { SmoothnessMeter } from '../../components/smoothness-meter';
 import { useVenueOrientation } from '../../lib/orientation';
@@ -337,11 +338,9 @@ function Experience({
   const [stepFree, setStepFree] = useState(prefs.stepFree);
   const venueId = bundle.summary.id;
   // Beacons: the venue's layout with this phone's placements and calibrations on top.
-  const beaconLayout = useBeaconLayout(
-    venueId,
-    bundle.content,
-    bundle.summary.private,
-  );
+  const setupAccess = useSetupAccess(venueId);
+  const mayWrite = bundle.summary.private || setupAccess;
+  const beaconLayout = useBeaconLayout(venueId, bundle.content, mayWrite);
   const placements = useMemo(
     () => placementsFor(beaconLayout.beacons),
     [beaconLayout.beacons],
@@ -774,7 +773,7 @@ function Experience({
       point: P | null,
       before: Before | null,
     ) => {
-      if (!bundle.summary.private || !liveFloor) return;
+      if (!mayWrite || !liveFloor) return;
       void postJson(
         `/public/venues/${encodeURIComponent(venueId)}/location-feedback`,
         {
@@ -788,7 +787,7 @@ function Experience({
         },
       ).catch(() => undefined);
     },
-    [bundle.summary.private, liveFloor, venueId, live.readings],
+    [mayWrite, liveFloor, venueId, live.readings],
   );
   const openWhere = useCallback(() => {
     const belief = live.roomBelief();

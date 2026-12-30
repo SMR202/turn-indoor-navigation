@@ -12,6 +12,7 @@ import { heardColor, MapCanvas } from '../map/MapCanvas';
 import { href } from '../router';
 import { Empty, fmt, Icon, useToast } from '../ui';
 import { InstallSheet } from './InstallSheet';
+import { SetupPhones } from './SetupPhones';
 import { TargetPlanner } from './TargetPlanner';
 import type { VenueCtx } from './Venue';
 
@@ -230,6 +231,7 @@ export function BeaconsTab({
         </div>
       </div>
       <div className="col" style={{ gap: 16 }}>
+        {venue.visibility === 'public' && <SetupPhones venueId={venue.id} />}
         <TargetPlanner
           input={input}
           refRssi={hardware[kind].refRssi}

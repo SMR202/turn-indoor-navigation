@@ -28,6 +28,7 @@ import {
   type LayoutBeacon,
   type NearbyDevice,
 } from '../../lib/beacons';
+import { useSetupAccess } from '../../lib/setup-access';
 import { VenueMap, type CameraCommand } from '../../map/VenueMap';
 import { shadow, useTheme } from '../../theme';
 
@@ -73,11 +74,10 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const pkg = bundle.pkg;
-  const layout = useBeaconLayout(
-    bundle.summary.id,
-    bundle.content,
-    bundle.summary.private,
-  );
+  const setupAccess = useSetupAccess(bundle.summary.id);
+  /** Changes made here reach every phone, not only this one. */
+  const shared = bundle.summary.private || setupAccess;
+  const layout = useBeaconLayout(bundle.summary.id, bundle.content, shared);
   const nearby = useNearbyBeacons(true, true);
   const [showAll, setShowAll] = useState(false);
   const [sel, setSel] = useState<Selection | null>(null);
@@ -206,7 +206,7 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
         >
           <BeaconSurveyPanel
             venueId={bundle.summary.id}
-            shared={bundle.summary.private}
+            shared={shared}
             beacons={layout.beacons.filter((b) => b.floorId === surveyFloor)}
             listening={nearby.listening}
             snapshot={nearby.snapshot}
@@ -303,8 +303,8 @@ function Setup({ bundle }: { bundle: VenueBundle }) {
               See all beacons on the map
             </T>
             <T v="caption" color={c.textMuted}>
-              {layout.sync === 'local' || !bundle.summary.private
-                ? 'Saved on this phone · shared beacon layouts for this venue are set up in TURN Studio'
+              {layout.sync === 'local' || !shared
+                ? 'Saved on this phone only · to share with everyone, enter a setup code in Settings'
                 : layout.sync === 'offline'
                   ? 'Saved on this phone · TURN server not reachable, will share later'
                   : layout.sync === 'syncing'

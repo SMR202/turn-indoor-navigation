@@ -14,7 +14,9 @@ export type Route =
   | { name: 'venue'; id: string; tab: VenueTab }
   | { name: 'ops' }
   | { name: 'orgs' }
-  | { name: 'team' };
+  | { name: 'team' }
+  /** A link to choose a password (a new person, or a reset). */
+  | { name: 'invite'; token: string };
 
 const tabs: VenueTab[] = [
   'overview',
@@ -35,6 +37,8 @@ export function parse(hash: string): Route {
       : 'overview';
     return { name: 'venue', id: decodeURIComponent(parts[1]), tab };
   }
+  if (parts[0] === 'invite' && parts[1])
+    return { name: 'invite', token: parts[1] };
   if (parts[0] === 'team') return { name: 'team' };
   if (parts[0] === 'ops')
     return parts[1] === 'orgs' ? { name: 'orgs' } : { name: 'ops' };
@@ -48,6 +52,7 @@ export const href = {
   ops: '#/ops',
   orgs: '#/ops/orgs',
   team: '#/team',
+  invite: (token: string) => `#/invite/${token}`,
 };
 export const go = (h: string) => {
   location.hash = h;

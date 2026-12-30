@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { bodyLimit } from 'hono/body-limit';
+import { compress } from 'hono/compress';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { createHash, randomBytes } from 'node:crypto';
@@ -11,6 +12,7 @@ import {
   importFloorGeoJson,
   mergeFloor,
   parseVenuePackage,
+  venuePackageSchema,
   wallCrossings,
   type TurnFloorGeoJson,
   type VenuePackage,
@@ -284,6 +286,8 @@ export function createApp(
       exposeHeaders: ['ETag'],
     }),
   );
+  // The web apps and venue maps are several megabytes of text.
+  app.use('*', compress());
   // Maps are read by apps on other origins (Studio in development, the visitor app's web build).
   app.use('*', secureHeaders({ crossOriginResourcePolicy: 'cross-origin' }));
   const tooLarge = (c: Context) =>
@@ -800,8 +804,24 @@ export function createApp(
   app.put('/venues/:id/package', auth, async (c) => {
     const v = venueFor(c, param(c, 'id'));
     if (!v) return c.json({ error: 'Not found' }, 404);
-    const pkg = await c.req.json();
+    // A package made elsewhere (TURN-Mapper) brings its own venue id: here it is this venue's map.
+    const sent = z.looseObject({}).parse(await c.req.json());
+    const pkg = {
+      ...sent,
+      venueId: v.id,
+      ...(Array.isArray(sent.anchors)
+        ? {
+            anchors: sent.anchors.map((a: object) => ({
+              ...a,
+              venueId: v.id,
+            })),
+          }
+        : {}),
+    };
     const validation = validatePackage(pkg);
+    // Problems with the map are fixed in Studio, but what is no map at all is not kept.
+    if (!venuePackageSchema.safeParse(pkg).success)
+      return c.json({ error: validation.errors[0], validation }, 422);
     saveDraft(v.id, pkg, c.get('user').id);
     return c.json({ validation });
   });
@@ -1255,6 +1275,15 @@ export function createApp(
   // ---------- public (visitor app, no auth) ----------
   const visible = (v: { visibility: string }) =>
     v.visibility === 'public' || options.includePrivateLan === true;
+  /** The venues a published map replaces: only ones of its own organisation, whatever it claims. */
+  const replacedBy = (pkg: VenuePackage, orgId: string) =>
+    (pkg.supersedes ?? []).filter((venueId) => {
+      const v = one<{ org_id: string }>(
+        'SELECT org_id FROM venues WHERE id = ?',
+        venueId,
+      );
+      return !v || v.org_id === orgId;
+    });
   app.get('/public/venues', (c) => {
     const rows = all<{
       id: string;
@@ -1273,9 +1302,10 @@ export function createApp(
     const pkgs = new Map(
       rows.map((r) => [r.id, JSON.parse(r.package) as VenuePackage]),
     );
-    const replaced = new Set(
-      [...pkgs.values()].flatMap((p) => p.supersedes ?? []),
+    const replaces = new Map(
+      rows.map((r) => [r.id, replacedBy(pkgs.get(r.id)!, r.org_id)]),
     );
+    const replaced = new Set([...replaces.values()].flat());
     return c.json(
       rows
         .filter((r) => !replaced.has(r.id))
@@ -1295,7 +1325,9 @@ export function createApp(
             places: pkg.pois.length,
             floors: pkg.floors.length,
             private: r.visibility === 'private-lan',
-            ...(pkg.supersedes?.length ? { supersedes: pkg.supersedes } : {}),
+            ...(replaces.get(r.id)!.length
+              ? { supersedes: replaces.get(r.id) }
+              : {}),
             accent:
               venueContentSchema.parse(JSON.parse(r.content)).branding.accent ??
               null,
@@ -1309,25 +1341,32 @@ export function createApp(
       package: string;
       content: string;
       visibility: string;
+      name: string;
     }>(
-      "SELECT s.number, s.package, s.content, v.visibility FROM versions s JOIN venues v ON v.id = s.venue_id WHERE s.venue_id = ? AND s.status = 'published'",
+      "SELECT s.number, s.package, s.content, v.visibility, v.name FROM versions s JOIN venues v ON v.id = s.venue_id WHERE s.venue_id = ? AND s.status = 'published'",
       param(c, 'id'),
     );
     if (!row || !visible(row)) return c.json({ error: 'Not found' }, 404);
     // A floor merged into a building: send the app there (its location codes keep their anchors).
-    const building = all<{ id: string; package: string; visibility: string }>(
-      "SELECT v.id, s.package, v.visibility FROM venues v JOIN versions s ON s.venue_id = v.id AND s.status = 'published' WHERE s.package LIKE '%\"supersedes\"%'",
+    const building = all<{
+      id: string;
+      org_id: string;
+      package: string;
+      visibility: string;
+    }>(
+      "SELECT v.id, v.org_id, s.package, v.visibility FROM venues v JOIN versions s ON s.venue_id = v.id AND s.status = 'published' WHERE s.package LIKE '%\"supersedes\"%'",
     ).find(
       (b) =>
         visible(b) &&
-        ((JSON.parse(b.package) as VenuePackage).supersedes ?? []).includes(
+        replacedBy(JSON.parse(b.package) as VenuePackage, b.org_id).includes(
           param(c, 'id'),
         ),
     );
     if (building) return c.json({ movedTo: building.id });
     const body = JSON.stringify({
       version: row.number,
-      package: JSON.parse(row.package),
+      // The name visitors read is the venue's, not the one the map file came with.
+      package: { ...JSON.parse(row.package), name: row.name },
       content: JSON.parse(row.content),
     });
     const etag = `"${createHash('sha256').update(body).digest('hex').slice(0, 32)}"`;

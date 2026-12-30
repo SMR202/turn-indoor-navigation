@@ -8,6 +8,12 @@ import {
   type VenuePackage,
 } from '@turn/venue-model';
 import { applyVenueEdits, type VenueEdits } from '@turn/map-scene';
+import {
+  addSetupAccess,
+  dropSetupAccess,
+  setupToken,
+  venueOfPath,
+} from './setup-access';
 import { load, save } from './storage';
 
 export type PlaceContent = {
@@ -115,11 +121,16 @@ export const bundledDemo: VenueBundle = {
   source: 'bundled',
 };
 
-/** The TURN API runs beside the dev server on the same computer (port 8090) unless configured. */
+/**
+ * The TURN server. A release build is told its address when it is built (EXPO_PUBLIC_TURN_API) and
+ * the hosted web app is served by the server itself. In development the API runs beside the dev
+ * server on the same computer, on port 8090.
+ */
 export function apiBase(): string | null {
   const configured = process.env.EXPO_PUBLIC_TURN_API;
   if (configured) return configured.replace(/\/$/, '');
   if (Platform.OS === 'web') {
+    if (!__DEV__) return globalThis.location?.origin ?? null;
     const host = globalThis.location?.hostname;
     return host ? `http://${host}:8090` : null;
   }
@@ -320,6 +331,48 @@ function fromCache(id: string): VenueBundle | null {
   }
 }
 
+/** A phone that was given a setup code proves it when it writes to that venue. */
+function jsonHeaders(path: string) {
+  const venueId = venueOfPath(path);
+  const token = venueId ? setupToken(venueId) : null;
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { 'X-TURN-Setup': token } : {}),
+  };
+}
+
+/** Exchanges a code from TURN Studio for this phone's right to set up that venue. */
+export async function redeemSetupCode(
+  code: string,
+): Promise<{ venueId: string } | { error: string }> {
+  const base = apiBase();
+  if (!base) return { error: 'This app has no TURN server.' };
+  try {
+    const r = await fetch(`${base}/public/setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const body = (await r.json()) as {
+      token: string;
+      venueId: string;
+      expiresAt: string;
+      error?: string;
+    };
+    if (!r.ok) return { error: body.error ?? 'That did not work.' };
+    addSetupAccess({
+      token: body.token,
+      venueId: body.venueId,
+      expiresAt: body.expiresAt,
+    });
+    return { venueId: body.venueId };
+  } catch {
+    return {
+      error: 'The TURN server cannot be reached. Check your connection.',
+    };
+  }
+}
+
 /** PUT JSON to the TURN server; returns the parsed reply, or null when it did not succeed. */
 export async function putJson<T>(
   path: string,
@@ -329,9 +382,11 @@ export async function putJson<T>(
   if (!base) return null;
   const r = await fetch(`${base}${path}`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(path),
     body: JSON.stringify(body),
   });
+  const venueId = venueOfPath(path);
+  if (r.status === 403 && venueId) dropSetupAccess(venueId);
   return r.ok ? ((await r.json()) as T) : null;
 }
 
@@ -340,7 +395,7 @@ export async function postJson(path: string, body: unknown) {
   if (!base) return;
   await fetch(`${base}${path}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: jsonHeaders(path),
     body: JSON.stringify(body),
   });
 }

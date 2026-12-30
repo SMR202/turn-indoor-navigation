@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
-import { ScrollView, Switch, View } from 'react-native';
+import { Linking, ScrollView, Switch, View } from 'react-native';
 import { hapticsAvailable, voiceAvailable } from '../lib/feedback';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { apiBase } from '../lib/api';
@@ -11,6 +11,7 @@ import { useCapabilities, usePerformance } from '../lib/performance';
 import { describeReading, lastReading } from '../lib/smoothness';
 import { Icon } from '../components/icon';
 import { Divider, IconButton, T, Tap } from '../components/ui';
+import { SetupCode } from '../components/setup-code';
 import { WalkLogsRows } from '../components/walk-logs';
 import { walkLogsEnabled } from '../lib/walk-logs';
 import { usePrefs, useTheme } from '../theme';
@@ -208,6 +209,12 @@ export default function Settings() {
             value={prefs.venueSetup}
             onChange={(v) => setPrefs({ venueSetup: v })}
           />
+          {prefs.venueSetup && (
+            <>
+              <Divider inset={56} />
+              <SetupCode />
+            </>
+          )}
         </Group>
         {walkLogsEnabled ? (
           <Group title="Walk logs (test build)">
@@ -228,6 +235,25 @@ export default function Settings() {
             title="Position stays on this phone"
             detail="TURN computes where you are on the device and does not upload location traces."
           />
+          {apiBase() && (
+            <>
+              <Divider inset={56} />
+              <Tap
+                onPress={() => void Linking.openURL(`${apiBase()}/privacy`)}
+                style={{
+                  padding: 16,
+                  flexDirection: 'row',
+                  gap: 14,
+                  alignItems: 'center',
+                }}
+              >
+                <Icon name="info" size={20} color={c.accent} />
+                <T v="callout" color={c.accent} weight="600">
+                  Read the privacy notice
+                </T>
+              </Tap>
+            </>
+          )}
         </Group>
         <Group title="About">
           <Info

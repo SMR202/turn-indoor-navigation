@@ -60,6 +60,7 @@ function Shell() {
       >
         <Stack.Screen name="index" />
         <Stack.Screen name="venue/[id]" options={{ animation: 'fade' }} />
+        <Stack.Screen name="v/[id]" options={{ animation: 'none' }} />
         <Stack.Screen name="settings" options={{ presentation: 'modal' }} />
         <Stack.Screen name="beacons/[id]" />
         <Stack.Screen

@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react';
 import { toString as qrSvg } from 'qrcode';
-import { anchorPayload } from '@turn/positioning-core';
-import { api, ApiError, lanHost, useApi, type Version } from '../api';
+import { api, ApiError, serverInfo, useApi, type Version } from '../api';
 import { canPublish, useSession } from '../session';
 import { fmt, Icon, useToast } from '../ui';
 import type { VenueCtx } from './Venue';
 
-/** TURN Lite (web app) link for a venue, served by the visitor app's web build on this host. */
-export const visitorLink = (venueId: string) =>
-  ((import.meta.env.VITE_TURN_VISITOR as string | undefined) ??
-    `http://${lanHost ?? location.hostname}:8082`) + `/venue/${venueId}`;
+/**
+ * The link printed as a QR code. Any phone camera opens it: in the TURN app when it is installed,
+ * else in the browser. With an anchor it also says where the visitor stands.
+ */
+export const visitorLink = (venueId: string, anchorId?: string) =>
+  (serverInfo.publicUrl ??
+    (import.meta.env.VITE_TURN_VISITOR as string | undefined) ??
+    `http://${serverInfo.lanHost ?? location.hostname}:8082`) +
+  `/v/${encodeURIComponent(venueId)}` +
+  (anchorId ? `?anchor=${encodeURIComponent(anchorId)}` : '');
 
 export function QR({ text, size = 140 }: { text: string; size?: number }) {
   const [svg, setSvg] = useState('');
@@ -173,8 +178,8 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
             </button>
           </div>
           <p className="subtle" style={{ marginTop: 4 }}>
-            The venue link opens TURN Lite in the browser. Entry markers also
-            set where the visitor stands.
+            Any phone camera can scan these. The venue link opens the map; entry
+            markers also set where the visitor stands.
           </p>
           <div className="col" style={{ marginTop: 14, gap: 16 }}>
             <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}>
@@ -195,14 +200,17 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
                 key={a.id}
                 style={{ alignItems: 'flex-start', gap: 14 }}
               >
-                <QR text={anchorPayload(pkg.package, a.id)} size={104} />
+                <QR text={visitorLink(venue.id, a.id)} size={104} />
                 <div>
                   <div style={{ fontWeight: 600 }}>{a.label}</div>
                   <div className="subtle" style={{ fontSize: 12 }}>
-                    Entry marker · scan inside the TURN app
+                    Entry marker · put it up exactly here
                   </div>
-                  <div className="subtle mono" style={{ fontSize: 11 }}>
-                    rev {pkg.package.revision}
+                  <div
+                    className="subtle mono"
+                    style={{ wordBreak: 'break-all', fontSize: 11 }}
+                  >
+                    {visitorLink(venue.id, a.id)}
                   </div>
                 </div>
               </div>
@@ -210,8 +218,8 @@ export function PublishTab({ venue, pkg, reload }: VenueCtx) {
           </div>
           {pkg?.status === 'draft' && pkg.package.anchors.length > 0 && (
             <div className="banner" style={{ marginTop: 14, marginBottom: 0 }}>
-              Marker codes include the map revision: print them after publishing
-              this draft.
+              Publish this draft before you put new markers up: until then their
+              codes open the map without a start point.
             </div>
           )}
         </div>
